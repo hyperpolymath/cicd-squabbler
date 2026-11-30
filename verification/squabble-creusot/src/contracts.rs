@@ -91,7 +91,7 @@ pub fn no_blame_for_the_base(
     tip_fail: bool,
     inherits: bool,
 ) -> bool {
-    head_fail && !cured && (tip_pass || (tip_fail && !inherits))
+    head_fail && (tip_pass || tip_fail)
 }
 
 /// The same statement from the other side: a check is introduced exactly when
