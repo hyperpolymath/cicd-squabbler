@@ -46,6 +46,9 @@ struct Latest<'a> {
     /// Where `suite_sha` came from: `flag`, `templates-readme` (the SHA the vendored
     /// templates were taken at, i.e. a branch tip, not a release) or `none`.
     suite_sha_source: &'static str,
+    /// What `StalePin` means for this run. Until release tags exist the default is
+    /// the vendor-time branch tip, so a stale pin is only "behind vendor-time main".
+    stale_pin_means: &'static str,
     proven_sha: Option<&'a str>,
 }
 
@@ -189,6 +192,13 @@ fn gather_and_report(a: &Args) -> Result<ExitCode, String> {
         (None, Some(_)) => "templates-readme",
         _ => "none",
     };
+    let stale_means = match suite_source {
+        "templates-readme" => {
+            "behind vendor-time main (a branch tip, not a release; no release tags exist yet)"
+        }
+        "flag" => "behind the pin given with --latest-suite-sha",
+        _ => "not checked: no latest suite pin",
+    };
     let report = analyse(&Inputs {
         workflows: &workflows,
         templates: &templates,
@@ -209,6 +219,7 @@ fn gather_and_report(a: &Args) -> Result<ExitCode, String> {
             latest: Latest {
                 suite_sha: suite.as_deref(),
                 suite_sha_source: suite_source,
+                stale_pin_means: stale_means,
                 proven_sha: a.proven_sha.as_deref(),
             },
             drift,
