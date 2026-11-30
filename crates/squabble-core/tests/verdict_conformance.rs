@@ -15,8 +15,8 @@ use squabble_core::verdict::{
 use std::path::PathBuf;
 
 /// `pr-verdict/` as vendored from proven-cicd-and-workflows `refs/pull/193/head`.
-const PINNED_CORPUS_SHA: &str = "fb7ae871525d3339fd2e56112a182ea39db1e0e4";
-const EXPECTED_FIXTURES: usize = 55;
+const PINNED_CORPUS_SHA: &str = "41dfc6554400d5ab46981883dc586302c184eeff";
+const EXPECTED_FIXTURES: usize = 58;
 
 fn upstream() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/upstream/proven-cicd-w49")
@@ -63,8 +63,10 @@ fn load() -> Vec<Fixture> {
 }
 
 /// Cases the vendored corpus does not contain, built by editing vendored
-/// fixtures. They are LOCAL: they exist because a mutant survived the upstream
-/// corpus (reported to the hub as corpus gaps), and are not part of the pin.
+/// fixtures. They are LOCAL and not part of the pin. The three gap-filling cases
+/// (weak-partial identities, strong flag with a wrong count, a Pending past its
+/// timeout) were promoted upstream at 41dfc65 and removed here; what remains is
+/// the property-3 carve-out, which the corpus does not have.
 fn local_cases(fx: &[Fixture]) -> Vec<Fixture> {
     let base = |n: &str| -> Value {
         let p = upstream()
@@ -78,24 +80,6 @@ fn local_cases(fx: &[Fixture]) -> Vec<Fixture> {
         evidence: serde_json::from_value(raw["evidence"].clone()).unwrap(),
         expected,
     };
-    // A WEAK head signature naming only part of its failures (tests=[t1]) is a
-    // subset of the strong base set {t1,t2}; completeness is what stops it
-    // establishing inheritance, so this must stay PR-BROKEN.
-    let mut weak_partial = base("ci-broken-inherited");
-    let h = &mut weak_partial["evidence"]["obs"]["head"]["test"]["signature"];
-    h["strength"] = "weak".into();
-    let t = &mut weak_partial["evidence"]["obs"]["base_tip"]["test"]["signature"];
-    t["tests"] = serde_json::json!(["t1", "t2"]);
-    t["failed_count"] = 2.into();
-    // A signature the extractor calls STRONG whose count disagrees with its
-    // identities (head says 2 failures but names 1) is incomplete: the verdict
-    // function re-checks the count itself, so this must stay PR-BROKEN.
-    let mut miscounted = base("ci-broken-inherited-complete-subset");
-    miscounted["evidence"]["obs"]["head"]["test"]["signature"]["failed_count"] = 2.into();
-    // A Pending check already past its timeout at evidence_at is Infra Timeout
-    // (CI-BROKEN), whatever the extractor recorded.
-    let mut expired = base("unsettled-pending-within-deadline");
-    expired["evidence"]["evidence_at"] = "2026-11-30T16:00:00Z".into();
     // Property 3 as written ("every failing check inherited or cured => not
     // PR-BROKEN") has a hole the ruling on 3.5 opens: a start failure caused by
     // the PR's own workflow edit is PR-BROKEN with no `Fail` observation. Here
@@ -115,6 +99,11 @@ fn local_cases(fx: &[Fixture]) -> Vec<Fixture> {
         ev["obs"][k]["lint"] = fail.clone();
     }
     ev["obs"]["base_nearest"]["lint"] = serde_json::json!({"sha":"b".repeat(40),"obs":fail});
+    // With failed_count present, `strength` is redundant on consistent records.
+    // On a contradictory one (head flagged weak but its count equals its
+    // identities) the verdict function fails closed: weak never inherits.
+    let mut weak_but_counted = base("ci-broken-inherited");
+    weak_but_counted["evidence"]["obs"]["head"]["test"]["signature"]["strength"] = "weak".into();
     vec![
         mk(
             "property-3-hole-inherited-red-plus-own-start-failure",
@@ -122,19 +111,9 @@ fn local_cases(fx: &[Fixture]) -> Vec<Fixture> {
             serde_json::json!({"verdict":"PR-BROKEN","introduced":["test"],"reason":"workflow-cannot-start"}),
         ),
         mk(
-            "weak-partial-identities-never-inherit",
-            weak_partial,
+            "weak-flag-with-consistent-count-fails-closed",
+            weak_but_counted,
             serde_json::json!({"verdict":"PR-BROKEN","introduced":["test"]}),
-        ),
-        mk(
-            "strong-flag-but-count-not-identities",
-            miscounted,
-            serde_json::json!({"verdict":"PR-BROKEN","introduced":["test"]}),
-        ),
-        mk(
-            "pending-past-timeout-is-infra-timeout",
-            expired,
-            serde_json::json!({"verdict":"CI-BROKEN","cause":"Infra","infra":"Timeout","checks":["build"]}),
         ),
     ]
 }
