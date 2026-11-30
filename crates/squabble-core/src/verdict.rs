@@ -19,10 +19,11 @@
 //!
 //! # Decisions where the design is silent (all provisional; see §6.6)
 //!
-//! * **Inheritance** (`s ~ s'`): both signatures `strong`, the head's failing-test
-//!   identities non-empty and a subset of the base's. `strong` is the
-//!   extractor's claim that the identity list is complete (count == identities);
-//!   evidence v1 carries no separate count, so this module cannot re-check it.
+//! * **Inheritance** (`s ~ s'`): both signatures *complete* and the head's failing-test
+//!   identities a subset of the base's. Complete = `strength == strong` and
+//!   `failed_count == n > 0` with exactly `n` distinct identities; this module
+//!   checks the count itself (hub ruling 2026-11-30), and a missing count is
+//!   incomplete (fail closed).
 //! * **Base observation `obs(T,c)`**: the base-tip entry if it is completed
 //!   (`Pass`/`Fail`), else the nearest completed observation on the first-parent
 //!   chain; `None` (no completed observation) means `NeverOnBase`.
@@ -173,6 +174,10 @@ pub enum Obs {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Signature {
+    /// Failing tests the run reports, if it reports a count at all. `None`
+    /// (and any record that predates the field) is incomplete: fail closed.
+    #[serde(default)]
+    pub failed_count: Option<u64>,
     pub strength: Strength,
     #[serde(default)]
     pub steps: Vec<String>,
@@ -371,6 +376,9 @@ pub enum Mutant {
     SkipStep(u8),
     /// A weak signature may establish inheritance.
     InheritIgnoresStrength,
+    /// Completeness trusts the extractor's `strong` flag and ignores
+    /// `failed_count == identities` (the pre-failed_count rule).
+    InheritIgnoresCount,
     /// Inheritance without the head-identities-subset-of-base check.
     InheritIgnoresSubset,
     /// `CuredOnBase` never detected.
@@ -492,12 +500,19 @@ pub fn derive_with(ev: &Evidence, m: Option<Mutant>) -> Derived {
 /// `s ~ s'`: every failure on `head` is also on `base` and both name all of
 /// their failures (design 3.2).
 fn inherits(m: Option<Mutant>, head: &Signature, base: &Signature) -> bool {
-    let strong = |s: &Signature| s.strength == Strength::Strong && !s.tests.is_empty();
-    if m != Some(Mutant::InheritIgnoresStrength) && !(strong(head) && strong(base)) {
-        return false;
-    }
-    if m == Some(Mutant::InheritIgnoresStrength) && (head.tests.is_empty() || base.tests.is_empty())
-    {
+    // Complete = every failure is named: the run reports a count n > 0 and
+    // exactly n distinct failing-test identities (design 3.2, 7208a2e).
+    let counted = |s: &Signature| {
+        let ids: BTreeSet<&String> = s.tests.iter().collect();
+        s.failed_count
+            .is_some_and(|n| n > 0 && n == ids.len() as u64)
+    };
+    let complete = |s: &Signature| match m {
+        Some(Mutant::InheritIgnoresStrength) => !s.tests.is_empty() && counted(s),
+        Some(Mutant::InheritIgnoresCount) => s.strength == Strength::Strong && !s.tests.is_empty(),
+        _ => s.strength == Strength::Strong && counted(s),
+    };
+    if !(complete(head) && complete(base)) {
         return false;
     }
     if m == Some(Mutant::InheritIgnoresSubset) {

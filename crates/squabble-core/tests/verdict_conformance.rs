@@ -15,8 +15,8 @@ use squabble_core::verdict::{
 use std::path::PathBuf;
 
 /// `pr-verdict/` as vendored from proven-cicd-and-workflows `refs/pull/193/head`.
-const PINNED_CORPUS_SHA: &str = "c66eb82c1341e239c4323fc88bfef770a8584e3c";
-const EXPECTED_FIXTURES: usize = 48;
+const PINNED_CORPUS_SHA: &str = "fb7ae871525d3339fd2e56112a182ea39db1e0e4";
+const EXPECTED_FIXTURES: usize = 55;
 
 fn upstream() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/upstream/proven-cicd-w49")
@@ -86,6 +86,12 @@ fn local_cases(fx: &[Fixture]) -> Vec<Fixture> {
     h["strength"] = "weak".into();
     let t = &mut weak_partial["evidence"]["obs"]["base_tip"]["test"]["signature"];
     t["tests"] = serde_json::json!(["t1", "t2"]);
+    t["failed_count"] = 2.into();
+    // A signature the extractor calls STRONG whose count disagrees with its
+    // identities (head says 2 failures but names 1) is incomplete: the verdict
+    // function re-checks the count itself, so this must stay PR-BROKEN.
+    let mut miscounted = base("ci-broken-inherited-complete-subset");
+    miscounted["evidence"]["obs"]["head"]["test"]["signature"]["failed_count"] = 2.into();
     // A Pending check already past its timeout at evidence_at is Infra Timeout
     // (CI-BROKEN), whatever the extractor recorded.
     let mut expired = base("unsettled-pending-within-deadline");
@@ -97,7 +103,7 @@ fn local_cases(fx: &[Fixture]) -> Vec<Fixture> {
     // signature (inherited), and the verdict is still PR-BROKEN, through `test`.
     let mut hole = base("pr-broken-workflow-cannot-start");
     let fail = serde_json::json!({"state":"Fail","source":"check_run","check_run_id":1,
-        "signature":{"strength":"strong","steps":["lint"],"messages":[],"tests":["l1"]}});
+        "signature":{"failed_count":1,"strength":"strong","steps":["lint"],"messages":[],"tests":["l1"]}});
     let ev = &mut hole["evidence"];
     ev["required"]
         .as_array_mut()
@@ -118,6 +124,11 @@ fn local_cases(fx: &[Fixture]) -> Vec<Fixture> {
         mk(
             "weak-partial-identities-never-inherit",
             weak_partial,
+            serde_json::json!({"verdict":"PR-BROKEN","introduced":["test"]}),
+        ),
+        mk(
+            "strong-flag-but-count-not-identities",
+            miscounted,
             serde_json::json!({"verdict":"PR-BROKEN","introduced":["test"]}),
         ),
         mk(
@@ -233,6 +244,7 @@ fn derivation_steps_are_each_pinned_by_the_corpus() {
         Mutant::SkipStep(7),
         Mutant::SkipStep(8),
         Mutant::InheritIgnoresStrength,
+        Mutant::InheritIgnoresCount,
         Mutant::InheritIgnoresSubset,
         Mutant::CuredDisabled,
         Mutant::AbsentIsPass,
