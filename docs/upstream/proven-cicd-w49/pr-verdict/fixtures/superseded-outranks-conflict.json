@@ -56,7 +56,8 @@
           "status": "modified"
         }
       ],
-      "touches_gate_files": []
+      "touches_gate_files": [],
+      "owner_acts": []
     },
     "superseded_inputs": {
       "head_is_ancestor_of_tip": true,

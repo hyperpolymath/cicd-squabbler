@@ -56,7 +56,8 @@
           "status": "modified"
         }
       ],
-      "touches_gate_files": []
+      "touches_gate_files": [],
+      "owner_acts": []
     },
     "superseded_inputs": {
       "head_is_ancestor_of_tip": false,
@@ -101,6 +102,7 @@
           "source": "check_run",
           "check_run_id": 1,
           "signature": {
+            "failed_count": 1,
             "strength": "strong",
             "steps": [
               "cargo test"
@@ -141,6 +143,7 @@
           "source": "check_run",
           "check_run_id": 1,
           "signature": {
+            "failed_count": 1,
             "strength": "strong",
             "steps": [
               "cargo test"
