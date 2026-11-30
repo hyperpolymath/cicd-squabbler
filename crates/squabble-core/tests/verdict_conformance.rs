@@ -90,7 +90,31 @@ fn local_cases(fx: &[Fixture]) -> Vec<Fixture> {
     // (CI-BROKEN), whatever the extractor recorded.
     let mut expired = base("unsettled-pending-within-deadline");
     expired["evidence"]["evidence_at"] = "2026-11-30T16:00:00Z".into();
+    // Property 3 as written ("every failing check inherited or cured => not
+    // PR-BROKEN") has a hole the ruling on 3.5 opens: a start failure caused by
+    // the PR's own workflow edit is PR-BROKEN with no `Fail` observation. Here
+    // `lint` is Fail on head, base tip and merge base with the same strong
+    // signature (inherited), and the verdict is still PR-BROKEN, through `test`.
+    let mut hole = base("pr-broken-workflow-cannot-start");
+    let fail = serde_json::json!({"state":"Fail","source":"check_run","check_run_id":1,
+        "signature":{"strength":"strong","steps":["lint"],"messages":[],"tests":["l1"]}});
+    let ev = &mut hole["evidence"];
+    ev["required"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+        "context":"lint","sources":["ruleset"],"ruleset_id":1,"integration_id":15368,
+        "profile_workflow":null,"producer":null}));
+    for k in ["head", "base_tip", "merge_base"] {
+        ev["obs"][k]["lint"] = fail.clone();
+    }
+    ev["obs"]["base_nearest"]["lint"] = serde_json::json!({"sha":"b".repeat(40),"obs":fail});
     vec![
+        mk(
+            "property-3-hole-inherited-red-plus-own-start-failure",
+            hole,
+            serde_json::json!({"verdict":"PR-BROKEN","introduced":["test"],"reason":"workflow-cannot-start"}),
+        ),
         mk(
             "weak-partial-identities-never-inherit",
             weak_partial,
