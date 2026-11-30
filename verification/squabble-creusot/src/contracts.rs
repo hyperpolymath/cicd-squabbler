@@ -115,7 +115,7 @@ pub fn introduced(
 #[ensures(result ==> edits_workflow && starts_on_base)]
 #[ensures(result == (kind == 0u8 && edits_workflow && starts_on_base))]
 pub fn pr_broken_by_infra(kind: u8, edits_workflow: bool, starts_on_base: bool) -> bool {
-    edits_workflow && starts_on_base
+    kind == 0u8 && edits_workflow && starts_on_base
 }
 
 /// Billing, runner, rate-limit and timeout failures are never the author's,
