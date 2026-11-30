@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hyperpolymath/proven-cicd-and-workflows/docs/design/pr-verdict/evidence.schema.json",
+  "title": "proven/pr-evidence/v1",
+  "description": "Replayable evidence record for ONE pull request (CI programme W49, design section 3.2). Produced by scripts/pr-evidence.sh; consumed by the verdict function (S3). It holds facts only: no verdict, no log text. Head Absent means no check run or status of that name exists on the SHA; the verdict treats it as NotRun on the head and as 'no completed observation' on the base. The validator in scripts/json-schema-lite.jq implements exactly the keywords used here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "repo", "pr", "evidence_at", "proven_cicd_sha", "timeout_minutes", "head", "base", "pull", "superseded_inputs", "required", "obs", "workflow_runs", "producers", "limitations"],
+  "properties": {
+    "schema": { "const": "proven/pr-evidence/v1" },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+    "pr": { "type": "integer" },
+    "evidence_at": { "$ref": "#/$defs/timestamp" },
+    "proven_cicd_sha": { "type": ["string", "null"] },
+    "timeout_minutes": { "type": "integer" },
+    "head": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sha", "tree", "ref", "repo"],
+      "properties": {
+        "sha": { "$ref": "#/$defs/sha" }, "tree": { "$ref": "#/$defs/sha" },
+        "ref": { "type": "string" }, "repo": { "type": ["string", "null"] }
+      }
+    },
+    "base": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ref", "exists", "default_branch", "is_default", "declared_release_branch", "tip", "tip_tree", "merge_base", "ahead_by", "behind_by", "compare_status"],
+      "properties": {
+        "ref": { "type": "string" }, "exists": { "type": "boolean" },
+        "default_branch": { "type": "string" }, "is_default": { "type": "boolean" },
+        "declared_release_branch": { "type": "boolean" },
+        "tip": { "type": ["string", "null"] }, "tip_tree": { "type": ["string", "null"] },
+        "merge_base": { "type": ["string", "null"] },
+        "ahead_by": { "type": ["integer", "null"] }, "behind_by": { "type": ["integer", "null"] },
+        "compare_status": { "enum": ["ahead", "behind", "diverged", "identical", null] }
+      }
+    },
+    "pull": {
+      "type": "object", "additionalProperties": false,
+      "required": ["draft", "author", "author_is_bot", "title", "labels", "mergeable", "mergeable_state", "changes_requested", "approvals", "reviewers", "required_approvals", "requires_thread_resolution", "review_threads", "review_threads_error", "files", "touches_gate_files"],
+      "properties": {
+        "draft": { "type": "boolean" }, "author": { "type": "string" }, "author_is_bot": { "type": "boolean" },
+        "title": { "type": "string" },
+        "labels": { "type": "array", "items": { "type": "string" } },
+        "mergeable": { "type": ["boolean", "null"] },
+        "mergeable_state": { "type": "string" },
+        "changes_requested": { "type": "boolean" }, "approvals": { "type": "integer" },
+        "reviewers": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["login", "state"], "properties": { "login": { "type": "string" }, "state": { "type": "string" } } } },
+        "required_approvals": { "type": "integer" }, "requires_thread_resolution": { "type": "boolean" },
+        "review_threads": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "object", "additionalProperties": false, "required": ["total", "unresolved", "truncated"], "properties": { "total": { "type": "integer" }, "unresolved": { "type": "integer" }, "truncated": { "type": "boolean" } } }
+          ]
+        },
+        "review_threads_error": { "type": ["string", "null"] },
+        "files": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["filename", "status"], "properties": { "filename": { "type": "string" }, "status": { "type": "string" } } } },
+        "touches_gate_files": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "superseded_inputs": {
+      "type": "object", "additionalProperties": false,
+      "required": ["head_is_ancestor_of_tip", "tree_equals_base", "newer_duplicate_prs", "newer_same_head_sha_prs", "newer_bump_prs"],
+      "properties": {
+        "head_is_ancestor_of_tip": { "type": ["boolean", "null"] },
+        "tree_equals_base": { "type": ["boolean", "null"] },
+        "newer_duplicate_prs": { "type": "array", "items": { "type": "integer" } },
+        "newer_same_head_sha_prs": { "type": "array", "items": { "type": "integer" } },
+        "newer_bump_prs": { "type": "array", "items": { "type": "integer" } }
+      }
+    },
+    "required": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["context", "sources", "ruleset_id", "integration_id", "profile_workflow", "producer"],
+        "properties": {
+          "context": { "type": "string" },
+          "sources": { "type": "array", "items": { "enum": ["ruleset", "classic", "profile"] } },
+          "ruleset_id": { "type": ["integer", "null"] }, "integration_id": { "type": ["integer", "null"] },
+          "profile_workflow": { "type": ["string", "null"] },
+          "producer": {
+            "oneOf": [
+              { "type": "null" },
+              { "type": "object", "additionalProperties": false, "required": ["exists", "conditional", "workflow"], "properties": { "exists": { "type": "boolean" }, "conditional": { "type": "boolean" }, "workflow": { "type": ["string", "null"] } } }
+            ]
+          }
+        }
+      }
+    },
+    "obs": {
+      "type": "object", "additionalProperties": false,
+      "required": ["head", "base_tip", "merge_base", "base_nearest"],
+      "properties": {
+        "head": { "$ref": "#/$defs/obs_map" },
+        "base_tip": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/obs_map" }] },
+        "merge_base": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/obs_map" }] },
+        "base_nearest": {
+          "type": "object",
+          "additionalProperties": { "oneOf": [{ "type": "null" }, { "type": "object", "additionalProperties": false, "required": ["sha", "obs"], "properties": { "sha": { "$ref": "#/$defs/sha" }, "obs": { "$ref": "#/$defs/obs" } } }] }
+        }
+      }
+    },
+    "workflow_runs": {
+      "type": "object", "additionalProperties": false, "required": ["head", "base_tip"],
+      "properties": { "head": { "$ref": "#/$defs/runs" }, "base_tip": { "$ref": "#/$defs/runs" } }
+    },
+    "producers": { "type": ["object", "null"] },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "timestamp": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$" },
+    "obs_map": { "type": "object", "additionalProperties": { "$ref": "#/$defs/obs" } },
+    "signature": {
+      "type": "object", "additionalProperties": false,
+      "required": ["strength", "steps", "messages", "tests"],
+      "properties": {
+        "strength": { "enum": ["strong", "weak"] },
+        "steps": { "type": "array", "items": { "type": "string" } },
+        "messages": { "type": "array", "items": { "type": "string" } },
+        "tests": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "obs": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["state"], "properties": { "state": { "const": "Absent" } } },
+        { "type": "object", "additionalProperties": false, "required": ["state", "source", "conclusions"], "properties": { "state": { "enum": ["Pass", "NotRun"] }, "source": { "enum": ["check_run", "status"] }, "conclusions": { "type": "array", "items": { "type": "string" } } } },
+        { "type": "object", "additionalProperties": false, "required": ["state", "since"], "properties": { "state": { "const": "Pending" }, "since": { "type": ["string", "null"] } } },
+        { "type": "object", "additionalProperties": false, "required": ["state", "source", "signature"], "properties": { "state": { "const": "Fail" }, "source": { "enum": ["check_run", "status"] }, "check_run_id": { "type": "integer" }, "signature": { "$ref": "#/$defs/signature" } } },
+        { "type": "object", "additionalProperties": false, "required": ["state", "infra_kind"], "properties": { "state": { "const": "Infra" }, "infra_kind": { "enum": ["StartupFailure", "Billing", "RunnerUnavailable", "RateLimited", "Timeout"] }, "since": { "type": ["string", "null"] }, "check_run_id": { "type": "integer" } } }
+      ]
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "name", "path", "event", "status", "conclusion", "run_attempt", "created_at", "startup_failure"],
+        "properties": {
+          "id": { "type": "integer" }, "name": { "type": "string" }, "path": { "type": "string" }, "event": { "type": "string" },
+          "status": { "type": "string" }, "conclusion": { "type": ["string", "null"] }, "run_attempt": { "type": "integer" },
+          "created_at": { "type": "string" }, "startup_failure": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

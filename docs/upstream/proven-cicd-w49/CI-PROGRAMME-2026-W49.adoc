@@ -1,0 +1,874 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= CI programme, week 49 (2026-11-30 to 2026-12-06): design
+:toc:
+:toclevels: 2
+
+Status: *design, proposed*. Nothing here is enforced or built. The owner merges or rejects it.
+Author role: CI programme architect, one design pass (owner ruling 2026-11-30, an exception to
+doctrine 16). Sonnet implements the work packages in section 6; Haiku runs the daily sweep.
+
+== 0. The goal, and what "done" means this week
+
+Owner's words: _end this week with proven-cicd-and-workflows built on proven-tests-and-benches,
+according to the tests and benches list in standards, with comprehensive and granular CI/CD and
+workflows, every repo supported, and cicd-squabbler keeping it maintained_ -- and *not* end with
+_stupid PRs that can never get through and are confused, so I can never know what is truly
+unmergeable or if CI/CD is broken_.
+
+Owner rulings of 2026-11-30 bound the week:
+
+* Framework plus a pilot cohort of 10 to 15 repositories. The rest of the estate follows in waves
+  once the pilot proves out. No estate-wide push this week.
+* A gate steward gives every open pull request exactly one verdict (section 3). It fixes
+  CI-BROKEN once, at source, here; it prepares a close-list for the owner; it never merges and
+  never closes.
+
+Done, by Sunday 2026-12-06, is measured, not asserted:
+
+. Every open pull request in the pilot cohort carries exactly one steward verdict, and the
+  verdict table is reproducible from recorded evidence: each row's archived evidence record
+  (H1) is replayed through the verdict function and gives the stored verdict. Measured at the
+  Sunday sweep and again once the longest `timeout_minutes` in the cohort has passed; an
+  `Unsettled` record (3.4) counts only at the first read, and by the second every PR must have a
+  settled verdict.
+. No pilot repository has a required context that nothing produces (zero phantom contexts).
+. No pilot pull request is blocked by a failure it did not introduce without that being named
+  CI-BROKEN, with a cause and an owner of the fix.
+. Every required check in a pilot repository passed on that repository's default branch before
+  it became required (canary rule, section 4.3).
+. `proven / verdict` runs on every pilot repository with at least the D-grade categories
+  (unit, smoke, build), with N/A and waivers written down.
+. At least one test category runs in `proven.yml` *through* a proven-tests-and-benches primitive
+  at a pinned tag (S11).
+
+Stated plainly: "built on proven-tests-and-benches" is not reachable in full this week. Today the
+dependency runs the other way (1.2) and that repository offers no per-category entry point. This
+week makes the contract real and wires the first category through it; the rest are waves.
+
+== 1. Ground truth (2026-11-30)
+
+How this was read. This session's GitHub API access is scoped to this repository; `add_repo`
+for the other estate repositories was refused by the session's permission classifier. Everything
+about other repositories therefore comes from anonymous shallow clones of their default
+branches (files, not run history). Live check-run, ruleset and pull-request data was read for
+this repository only. Where a claim needs live data from another repository, it says so.
+
+=== 1.1 proven-cicd-and-workflows (this repository, main `47616cb`)
+
+Commands run, all on `main` at `47616cb`:
+
+[cols="3,2",options="header"]
+|===
+|Command |Result
+|`bash tests/ci-gate.sh` |695 passed, 0 failed
+|`bash tests/ci-gate-tamper-guard.sh` |159 passed, 0 failed
+|`bash tests/ci-profiles.sh` |3 fixtures + 42 negative controls, ok
+|`bash tests/ci-pilot-manifest.sh` |ok (7 negative controls, no remote qualification)
+|`bash tests/inspect-pr-ci.sh` |7 ok
+|`bash tests/required-job-verdict.sh` |18 ok
+|`bash tests/unit.sh` |26 tests run, 0 failed
+|`bash tests/smoke.sh` |plan, integrity and bench gate passed
+|`bash tests/ci-gate-caller.sh` |*not run*: needs mikefarah yq v4 (the runner has Python yq); recorded, not claimed
+|`cargo test --locked` in `tools/proven-gate` |20 passed (offline build fails: `serde_yaml` not vendored)
+|===
+
+What it actually does today:
+
+* *Interim `CI/gate`* (`.github/workflows/ci-gate.yml`, `docs/CI-GATE.adoc`): a commit-status
+  aggregator. Per repository it reads a profile (`profiles/ci-gate/<owner>/<repo>.json`, 20
+  profiles) of `{job, workflow}` identities and posts one status: success only if every listed
+  job completed `success` on the head commit. It is *absolute, not differential*: a required job
+  that is red on `main` blocks every pull request. It has a tamper guard and a sweep.
+* *Umbrella `proven.yml`* (`docs/PROVEN-ADOPTION.adoc`), released as v0.1.0 to v0.1.2 (tags still
+  to be cut by the owner): jobs `plan`, `integrity`, `lock`, `category`, `bench`, `verdict`. The
+  categories it knows are exactly four (`tools/proven-gate/src/detect.rs:22`:
+  `["unit", "smoke", "build", "p2p"]`), plus a Six Sigma bench gate. One required context,
+  `proven / verdict`. Fail-closed on absence (ER-A8 shape).
+* *Language and prover gates*: rust-ci, creusot, spark, kanren, agda, rocq, lean-axioms, tla
+  (reusables with planted controls).
+* *Estate audit* (`main-estate-audit.yml`) and the capability atlas (`CATALOGUE.adoc`: 38
+  capabilities in 8 clades; 24 enforcing, 8 advisory, 2 stubs).
+* *Profiles for a future resolver* (`profiles/mothers.json`, `profiles/pilot.json`): proposal
+  stage, three mothers (`docs-data-v1`, `julia-library-v1`, `rust-library-v1`), six candidates,
+  `qualification: not-run`.
+* *Rollout scripts*: `rollout_estate.sh` still assumes the old repository name `cicd-suite` and a
+  local path under `/home/hyperpolymath`; it writes callers, does not commit. Not usable from a
+  cloud session as is.
+* No `CLAUDE.md` and no deed file exist in this repository (the brief asked to read them; they
+  are absent, not skipped).
+
+Live evidence from this repository (the only one the API could read):
+
+* `main` head `47616cb`: `CI / gate` = success ("all 11 required checks passed"), *but* the same
+  commit carries 100 check runs: 9 success, 49 skipped, 28 cancelled, 14 failure. Every failure
+  is a `gate / CI gate` run, mostly from the scheduled *sweep*, which runs on the default-branch
+  head and fails when *some other* pull request fails (annotations: "ci-gate-sweep: 1 head(s)
+  ended in failure", "gate tamper guard: this pull request touches gate files"). The 28
+  cancellations are the gate's own `concurrency` cancelling superseded evaluations. A human
+  looking at `main` sees red crosses that say nothing about `main`. *This is confusion source #1.*
+* The scheduled `Code Hygiene Self-Test` is red on `main`: job "SQ map against Hypatia's praxis
+  registry" fails because an upstream registry (Hypatia rules, squabbler rules) moved. No pull
+  request caused it. It is not in this repository's profile, so it blocks nothing here -- but
+  under the absolute gate, the same kind of upstream drift in a *required* job blocks every pull
+  request. *This is the CI-BROKEN shape.*
+* Open PR #188: all statuses green, `mergeable: true`, `mergeable_state: blocked`. The blocker is
+  the ruleset's `required_review_thread_resolution` plus a CodeRabbit `CHANGES_REQUESTED`
+  review. Correct verdict: NEEDS-REVIEW. Nothing on GitHub's own page says which.
+* Last 30 closed pull requests: 29 merged, 1 closed unmerged. This repository is healthy; the
+  pain is downstream.
+
+From standards (`config/rulesets/README.adoc` L158-160): "Measured 2026-11-17: 368 of 443 open
+estate pull requests were `pending` on `CI/gate` alone." From this repository's schedule
+(`docs/ESTATE-MASTER-SCHEDULE.adoc`, 27 Nov): proven-tests-and-benches #114 "is green and approved
+but blocked because its `Branch-Floor` ruleset needs `CI / gate` and 16 other checks that never
+report". *That is confusion source #2: phantom required contexts.* Both sources are mechanical,
+and both are fixable at source.
+
+From clones of the cohort candidates (section 5): the template-derived repositories carry 38 to 45
+workflow files each; atoma and tsunami-breaker share 39 of 40 file names. Three clones still carry
+`ci-gate-tamper-guard-caller.yml` (mathesis, rsr-template-repo, tsunami-breaker), a
+`pull_request_target` caller that start-fails under the organisation's Actions event policy
+(and GitHub's default block in public repositories from 2026-12-02). ijson-jcs has a profile
+here but no `ci-gate.yml` on its `main`, so its required `CI/gate` (if its ruleset requires it)
+can never report. *Confusion source #3: callers that cannot start.*
+
+=== 1.2 proven-tests-and-benches (F1)
+
+Main `c9926c5` (2026-11-29). Commands run in a scratch copy, nothing pushed:
+
+* `bash scripts/install-idris2.sh` (Idris2 0.7.0 from source), then `bash scripts/ci-build.sh`:
+  exit 0. C ABI harness 2 ok; 6 packages, 33 modules; `proven-tests` passed 41/41 (2 actually
+  proven, 31 provisionally, 8 unproven), "covered: 40 / 238 category x aspect cells";
+  `proven-tests-suite` 56/56; `proven-spec-suite` 113/113. Two steps printed `SKIPPED` (no proven
+  checkout, no `PROVEN_PIN`) and the script still exited 0: a pass-on-absence inside the repo's
+  own gate.
+* `cargo test` on `integrations/contract/proven-tests/downstream/rust/proven-evidence`: 45 passed.
+* `bash scripts/test/check-bench-regression.test.sh`: 18 passed; the bench gate on its own report: OK.
+* *Defect*: `proven-evidence emit build/report/proven-tests-report.json out.json` → "report is
+  malformed: invalid type: null, expected a string", exit 2. The framework writes report
+  *schema v1* (`Report.idr:230`); the validator requires *v2* (`lib.rs:179`); only a fixture
+  script produces v2. So the framework's own output cannot pass the validator that this
+  repository's `actions/tests-benches-check` expects.
+
+What it is today: an Idris2 testing framework (about 5,260 lines; a test's *warrant* is a
+machine-checked value; coverage is derived, not asserted) usable as a library by Idris2 packages
+only; a `TestCategory` enum and `taxonomy-v2.json` with *17* categories (category 18,
+coupling/drift, is missing) and the 14 aspects; a fixed-workload bench harness and a
+jq bench-regression script; a Rust `proven-evidence` validator; contract fixtures and
+`execution-truth/v1/schema.json`. Property, fuzz, mutation and chaos are placeholders (fixed
+vectors, one hand-written mutant, no generator, shrinker or fault injection); the E2E inner
+pipeline is marked `CannotFailByDesign`. There is no language-agnostic runner and no per-category
+entry point. The kit libraries for regression, drift, reflexive and E2E are in its draft PR #128,
+not on `main` (per this repository's schedule, 27 Nov).
+
+*The dependency runs the other way.* proven-tests-and-benches calls this repository's `proven.yml`
+(pinned `9009d1d`) and holds a stamped copy of the lock gate; nothing here names
+proven-tests-and-benches, and the `.proven.toml` schema is defined here
+(`tools/proven-gate/src/detect.rs`). "proven-cicd built on proven-tests-and-benches" is therefore
+the *target*, not the state. Section 2 defines the contract that makes it true, and 6.1 S11 and 6.5
+carry the work.
+
+=== 1.3 cicd-squabbler (main `58d22a2`)
+
+Commands run (by a read-only survey; nothing pushed):
+
+* `cargo build --workspace`: ok. `cargo test --workspace`: 479 passed, 0 failed (cli 106,
+  core 215, fight 100, forge 58).
+* `squabble --help`: `fetch`, `diagnose`, `fight`, `chains`, `zero-job`, `phase`, `board`,
+  `inbox-sweep`, `verify-satisfied`, `triage`, `relock`.
+* `gprbuild -c -gnatc` on `spark/squabble_gate.gpr`: compiles; `gnatprove` not installable from
+  apt, so the SPARK proof was *not run*. No CI job runs it.
+* Live run history: not readable from this session.
+
+What it does today:
+
+* *A PR classifier already exists.* `squabble_core::board::classify` returns exactly one `Reason`
+  per open PR, deterministically, in a fixed order: `NoRequiredGate`, `ApprovalRequired`,
+  `CleanMergeByHand` (needs you); `Draft`, `Conflict`, `ChangesRequested`, `ChecksRed`, `Behind`,
+  `ArmAutomerge`, `MergeabilityUnknown` (agent work); `ArmedWaiting` (landing);
+  `StaleRedOrConflicting` (stale). `squabble board --owners ... --json` sweeps every open PR via
+  `gh` GraphQL; `--publish owner/repo#N` rewrites one tracking-issue body.
+* *Gaps against the seven verdicts*: `ChecksRed` lumps PR-BROKEN with CI-BROKEN (no base
+  comparison); `MergeabilityUnknown` is an "unknown" verdict; there is no WAITING-ON-OWNER and
+  no SUPERSEDED/CONFUSED.
+* *Drift*: `chains` detects moved or dead `uses:` targets, pin skew, mutable pins and diamonds;
+  `zero-job` attributes start failures; `relock --write` repairs one narrow `actions.lock`
+  defect locally. *Nothing compares a repository's callers with the templates and profiles
+  here, and nothing opens repair pull requests.*
+* `ROADMAP.adoc` is the unedited template; `ARCHITECTURE.adoc` is template text. Status lives in
+  `README.adoc` and module docs.
+
+=== 1.4 The census against the standards list (with its denominator)
+
+The list is `metadatastician/standards` `3-practice/testing-and-benchmarking/TESTING-TAXONOMY.adoc`
+(it calls itself "the single source of truth"). Header v1.0.0 2026-04-03; revision history 1.1.0;
+categories 17 and 18 ratified 2026-09-14 with no version bump. Its scope rule (L34-36): "A component
+must declare which categories apply and demonstrate evidence for each. Categories that do not
+apply must be explicitly marked N/A with justification."
+
+Denominators: *18 test categories*, *14 aspects*, *7 benchmark categories* (plus the Six Sigma
+classes and the 10-run baseline), *10 dogfooding checks* (DOG-01..10). There is no machine-readable
+form of any of these lists in standards.
+
+Status words: *ENFORCED* = runs in a reusable workflow on `main` here and can fail a required
+verdict; *GATE-ELSEWHERE* = enforced by a separate gate here, not by the umbrella; *PRIMITIVE* =
+exists in proven-tests-and-benches but no reusable here calls it; *ABSENT*.
+
+[cols="1,3,2,2",options="header"]
+|===
+|# |Category (CRG from) |Status here |Where
+|1 |Unit (E+) |ENFORCED |`proven.yml` category `unit`
+|2 |Point-to-point (D+) |ENFORCED (N/A with reason allowed) |`proven.yml` category `p2p`
+|3 |End-to-end (C+) |ABSENT (PTB kit lib in draft PR #128; PTB E2E pipeline is a placeholder) |
+|4 |Build (D+) |ENFORCED (one platform, one toolchain; the list asks all × all) |`proven.yml` category `build`
+|5 |Execution & runtime (D+ if applicable) |ABSENT |
+|6 |Reflexive (C+) |ABSENT (PTB kit lib in draft PR #128) |
+|7 |Lifecycle (C+) |ABSENT |
+|8 |Smoke (D+) |ENFORCED (no 30 s bound checked) |`proven.yml` category `smoke`
+|9 |Property-based (B+) |ABSENT as a category |
+|10 |Mutation (C+ body / B+ appendix) |ABSENT |
+|11 |Fuzz (B+) |ABSENT |
+|12 |Contract / invariant (C+) |ABSENT as a test category (only contractile *declarations* are validated, tool-dependent) |`actions/contractile-validation-check`
+|13 |Regression (C+) |ABSENT (PTB kit lib in draft PR #128) |
+|14 |Chaos / resilience (B+ if applicable) |ABSENT |
+|15 |Compatibility (B+ if applicable) |ABSENT |
+|16 |Proof regression (C+ if proofs) |GATE-ELSEWHERE |agda, rocq, lean-axioms, tla, spark, creusot gates
+|17 |Type-safe (C+ if the language carries it) |ABSENT |
+|18 |Coupling / drift-freedom (C+) |ABSENT (PTB kit lib in draft PR #128; not in PTB taxonomy-v2) |
+|===
+
+*Census: 4 of 18 ENFORCED (unit, p2p, build, smoke), 1 of 18 GATE-ELSEWHERE (proof regression), 0 of 18 callable as a PRIMITIVE from proven-tests-and-benches, 13 of 18 ABSENT.* Enforced at CRG D (unit + smoke) is complete; CRG C (adds E2E, reflexive, contract, aspects, baselined benches) is 5 categories short.
+
+Aspects: 0 of 14 have a runner. Benchmarks: one category-agnostic Six Sigma gate exists (baseline =
+mean of the last 10 `main` runs, as the list says); 0 of the 7 benchmark categories is
+distinguished. Dogfooding: DOG-01 only (`proven-self.yml`).
+
+Standards defects found on the way (beyond this repository, section 6.5): the version string is
+stale; the file contradicts itself on grade thresholds (P2P D+ in the appendix, C in the CRG table;
+Lifecycle C+ vs B; Mutation C+ vs B+); Regression and categories 17-18 are missing from the CRG
+table; there is no machine-readable list for a gate to read.
+
+== 2. The layering
+
+Five layers. Each has one source of truth and an explicit IS-NOT; a fact held in two layers is a
+drift bug (category 18 applied to ourselves).
+
+[cols="1,3,3,2",options="header"]
+|===
+|Layer |IS |IS NOT |Single source of truth
+|*1. standards* (metadatastician/standards)
+|The list: which test and bench categories exist, when each applies (CRG grade, capability), what
+counts as evidence, what "no pass on absence" means (ER-A8), the required-context policy (A3).
+|Not an implementation. Not a list of repositories. Does not run anything.
+|`TESTING-TAXONOMY.adoc` -- *and*, proposed, a machine-readable `testing-taxonomy.json` generated
+from it (section 6.5), versioned and pinned by layer 3.
+|*2. proven-tests-and-benches*
+|The primitives: per-category, per-language runners and kit scripts that execute a category and
+emit counted evidence (TAP / counts / schema-v2 report). Exit 2 = "no check performed".
+|Not a gate. Does not decide merge. Does not know any repository's profile.
+|Its `kit/` at a signed tag (`kit-v0.1.0` and later), *once it exists*. Today (1.2) the dependency is inverted and no per-category entry point exists; S11 defines the contract.
+|*3. proven-cicd-and-workflows* (here)
+|The composition: profiles (which categories and gates a repository class requires), reusable
+workflows that call layer-2 primitives at a pin, the verdict jobs, the PR-verdict type
+(section 3) and its fixtures, the canary register.
+|Not the list (it pins layer 1). Not the primitives (it pins layer 2). Not per-repo YAML.
+|`profiles/`, `.github/workflows/*.yml` reusables, `docs/design/` for the types.
+|*4. Each repository's thin caller*
+|One small caller per reusable, pinned at a full SHA, plus `.proven.toml` declaring categories,
+N/A reasons and waivers. Owns repository facts only (commands, roots, N/A reasons).
+|Not policy. Not copied steps. Never edits a gate.
+|The repository's `.proven.toml`; caller bytes are rendered from layer-3 templates and must equal
+them (`scripts/ci-gate-caller.sh check`).
+|*5. cicd-squabbler* (maintenance)
+|The steward: daily read-only sweep that gives each open PR one verdict; drift detection of layer-4
+callers against layer-3 templates; repair PRs for drift (opened as drafts, never merged).
+|Not a gate. Never posts commit statuses, never merges, never closes, never edits rulesets.
+|Its code; its *verdict semantics* are layer 3's type and fixture corpus, consumed at a pin.
+|===
+
+Data flows down as pins (standards SHA in proven-cicd, PTB tag in proven-cicd, proven-cicd SHA in
+each caller, proven-cicd SHA in squabbler for fixtures). Evidence flows up as check runs and
+reports. The steward is the only actor that reads across repositories.
+
+== 3. The gate verdict as a type
+
+=== 3.1 The type
+
+[source]
+----
+Verdict ::= READY
+          | NEEDS-REVIEW      { blockers : NonEmpty ReviewBlocker }
+          | PR-BROKEN         { introduced : NonEmpty CheckId }
+          | CI-BROKEN         { cause : BrokenCause, checks : List CheckId }
+          | CONFLICT
+          | WAITING-ON-OWNER  { act : NonEmpty OwnerAct }
+          | SUPERSEDED/CONFUSED { why : SupersededReason }
+
+BrokenCause ::= Inherited        -- the same check fails on the base
+              | CuredOnBase      -- fails at the merge base, passes at base tip: update the branch
+              | Phantom          -- required context nothing produces
+              | NeverOnBase      -- required check has no observation on the base (canary violated)
+              | TriggerGap       -- required check not triggered on PRs (path filter / if:)
+              | HeadNotRun       -- required check skipped or cancelled on the head, unconditional workflow
+              | Infra Infra      -- see below; PR-BROKEN only for workflow-cannot-start (3.5)
+
+Infra ::= StartupFailure | Billing | RunnerUnavailable | RateLimited | Timeout
+----
+
+Every record also carries `evidence_at` (UTC), the head SHA, the base tip SHA, the merge-base SHA
+and the proven-cicd SHA whose profile was used, so a verdict can be replayed.
+
+=== 3.2 Evidence
+
+For pull request `p` with head `H`, base branch `B`, base tip `T` and merge base `M`:
+
+* *Required set* `R(p)` = the contexts the base branch's ruleset requires (`GET
+  repos/{r}/rules/branches/{B}`) ∪ the identities in the repository's profile here. Intent fixes
+  the set (ER-A8 G7); observation never shrinks it.
+* *Head observation* `obs(H, c)` for each `c ∈ R(p)`, from check runs on `H` (latest per name and
+  app), commit statuses on `H`, and workflow runs on `H` (needed because a `startup_failure` run
+  has zero jobs and therefore no check run at all). Values: `Pass`, `Fail(sig)`, `NotRun`,
+  `Pending(since)`, `Infra(kind)`.
+* *Base observation* `obs(B*, c)`: the same, at the newest commit `B*` on the first-parent chain
+  from `T` back to `M` (bounded to 30 commits) that has a *completed* observation of `c`. Two
+  values are kept: at `T` (or nearest) and at `M`.
+* *Failure signature* `sig`: failing step names, normalised annotation messages (numbers, paths
+  under `/home/runner`, timestamps and SHAs masked) and, where the run reports them, the identities
+  of the individual failing tests (from the umbrella's parsed TAP or count output, or the
+  job's test report). Used only to separate "same failure as base" from "new failure in an
+  already-red check". A signature is *strong* only if it is *complete*: the run reports a count of
+  failing tests `n > 0` and exactly `n` distinct failing-test identities (TAP `not ok` lines, the
+  umbrella's parsed count output, or a test report), so every failure is named. Annotation
+  messages alone never make a signature strong -- one generic "tests failed" annotation can hide a
+  second failing test. Anything else is *weak*. Inheritance (`s ~ s'`) holds only when both
+  signatures are strong and the head's failing-identity set is a subset of the base's; then every
+  failure on the head is also on the base. A weak signature on either side never establishes
+  inheritance: the gate blocks, and the only way through is fixing the base at source or an
+  explicit owner waiver (Option 2's ledger entry, used for that check alone).
+* *Mergeability*: `mergeable`, `mergeable_state`, review decision, unresolved threads, labels,
+  draft flag, author, linked issues, other open PRs from the same head branch or with the same
+  head tree.
+
+Infra detection, ordered: a workflow run with conclusion `startup_failure` or zero jobs →
+`StartupFailure` (standards PRR-1: zero jobs is FAIL/STARTUP_FAILURE, not UNKNOWN); a job failed
+with zero steps and an annotation naming payments or spending limit → `Billing`; an annotation
+"The job was not started" / runner lost → `RunnerUnavailable`; HTTP 403/429 with rate-limit
+headers in the evidence fetch itself → `RateLimited`; `Pending(since)` older than the profile's
+`timeout_minutes` (default 180) → `Timeout`.
+
+=== 3.3 Derivation (first match wins; total by construction)
+
+Each step is a pure predicate on the evidence record. Steps 6 to 8 require every required check to
+be `Pass` on `H`; step 5 catches every record where that is not so, so the last step can be
+unconditional and every record still gets exactly one verdict (or `Unsettled`, 3.4).
+
+Two helper sets, for each `c ∈ R(p)`:
+
+* `cured(c)` iff `obs(H,c) = Fail(s)`, `obs(M,c) = Fail(s')` with `s ~ s'` (3.2), and `obs(T,c) = Pass`: the head carries
+  a failure the base has since fixed.
+* `introduced(c)` iff `obs(H,c) = Fail(s)`, not `cured(c)`, and either `obs(T,c) = Pass`, or
+  `obs(T,c) = Fail(s')` without `s ~ s'` (a new or unprovable failure inside an already-red check).
+
+. *SUPERSEDED/CONFUSED* if any of: `H` is an ancestor of `T` (content already landed); the PR's
+  tree equals the base tree (empty diff); another open PR has the same head tree or the same head
+  branch and is newer; the base branch no longer exists or is not the default branch and not a
+  declared release branch; the PR is a bot bump superseded by a newer bump of the same dependency.
+  These are the close-list candidates.
+. *CONFLICT* if `mergeable == false` or `mergeable_state == dirty`. If `mergeable` is `null`
+  (GitHub still computing), the evidence fetch retries twice, 10 s apart; still `null` →
+  *WAITING-ON-OWNER* is wrong and *unknown* is forbidden, so it is recorded as CONFLICT with
+  reason `mergeability-not-computed` and re-checked next sweep. (A bounded, named fallback, not a
+  silent unknown.)
+. *PR-BROKEN* if some `c` is `introduced(c)`; the `introduced` list names them. A weak-signature
+  match counts as introduced here because inheritance cannot be shown; the steward's note says
+  "same step also red on base; weak signature" so the author is not sent hunting blindly. Also
+  PR-BROKEN `workflow-cannot-start` (owner ruling on 3.5): a workflow run on `H` ended
+  `startup_failure` (or zero jobs), the PR's diff touches that workflow's file, and the same
+  workflow starts on `T`. PR-BROKEN outranks CI-BROKEN: the author's part is actionable now; the
+  base part is the steward's anyway.
+. *CI-BROKEN* if some `c ∈ R(p)` has any of: `obs(H,c) = Fail(s)` and `obs(T,c) = Fail(s')` with
+  `s ~ s'` (`Inherited`); `cured(c)` (`CuredOnBase`: action is "update the branch"); `c` has no
+  producer in any workflow on `B` (`Phantom`); `obs(T..M, c)` has no completed observation
+  (`NeverOnBase`); `obs(H,c) = NotRun` while `obs(T,c) = Pass` and the producing workflow is
+  path-filtered or conditional (`TriggerGap`); `obs(H,c) = Infra(k)` (`Infra k`), other than the
+  `workflow-cannot-start` case above. Billing, runner, rate-limit and timeout causes are never
+  PR-BROKEN.
+. *Pending*: if some required `c` is `Pending(since)` within its timeout, the record is
+  `Unsettled` (3.4).
+. *CI-BROKEN `HeadNotRun`* if some required `c` is still not `Pass` on `H` -- in practice `NotRun`
+  (skipped or cancelled) on an unconditional workflow, whatever `T` shows. The steward re-runs a
+  cancelled run once (standards STANDING-RULES L72: at most once); if it is still not run, the
+  cause is a gate or workflow defect to fix at source. This step is the guard that keeps steps 6
+  to 8 from ever seeing a missing check.
+. *WAITING-ON-OWNER* if every required check passes and the only blockers are owner-only acts:
+  the `gate-change-approved` label on a PR touching gate files; a ruleset, secret, tag or
+  settings change named in the PR; a question to the owner in the PR's latest steward note;
+  *or the PR is a draft* (act: `mark-ready-for-review`; in this estate the owner marks drafts
+  ready).
+. *NEEDS-REVIEW* if every required check passes and a review condition blocks: `CHANGES_REQUESTED`
+  standing, unresolved review threads where the ruleset requires resolution, required approvals
+  missing, or `mergeable_state == blocked` with no other named cause.
+. *READY* otherwise. By the steps above this means: every required check passes on `H`, mergeable,
+  not a draft, no owner act and no review blocker. READY means "the owner's merge button succeeds
+  now".
+
+=== 3.4 Pending, without an "unknown"
+
+The seven verdicts are the *settled* range. A PR whose required checks are still running within
+their timeout has no settled verdict yet. Two options:
+
+* *Option A -- most elegant and correct (recommended)*: the record is `Unsettled { waiting_on,
+  deadline }`, shown in its own "settling" bucket of the report. It is not a verdict and not an
+  unknown: it names what it waits for, and at `deadline` the same function turns `Pending` into
+  `Infra Timeout` and the PR gets a settled verdict deterministically. The daily sweep re-reads
+  unsettled PRs once at the end of the sweep, so in practice the bucket is near empty.
+* *Option B -- most dependable "exactly seven"*: fold it into NEEDS-REVIEW with blocker
+  `checks-running`. Simpler for Haiku, but it lies slightly: nobody needs to review anything.
+
+*Owner ruling 2026-11-30: Option A* (Unsettled with a deadline). `deadline` = the oldest pending
+run's start + the profile's `timeout_minutes`, so an `Unsettled` record never outlives one timeout;
+the done criterion in section 0 is measured twice for this reason.
+
+=== 3.5 A start failure the PR caused (ruled)
+
+A PR that edits a workflow file so that it can no longer start causes a `startup_failure` that the
+PR introduced. The ruling says Infra is never PR-BROKEN. Two options:
+
+* *As ruled (default)*: CI-BROKEN `Infra StartupFailure`; the steward's note says "this PR touches
+  the failing workflow file".
+* *Refinement (most correct)*: if the PR's diff touches exactly the workflow that start-failed and
+  that workflow starts on `T`, classify PR-BROKEN `workflow-cannot-start`. Billing, runner and rate
+  limits stay Infra unconditionally.
+
+*Owner ruling 2026-11-30: the refinement.* A `startup_failure` caused by the PR's own workflow
+edit is PR-BROKEN; billing and runner start failures stay Infra. Section 3.3 is written to it.
+
+=== 3.6 Properties the implementation must prove or test
+
+. *Totality*: every evidence record maps to exactly one verdict (or `Unsettled` before its
+  deadline). In Rust this is the exhaustive `match`; the fixture corpus covers every arm.
+. *Determinism*: same evidence → same verdict; the function reads no clock except `evidence_at`.
+. *No blame for the base*: if, for every failing `c`, `obs(H,c) = Fail(s)`, `obs(T,c) =
+  Fail(s')` and `s ~ s'`, or `cured(c)`, the verdict is not PR-BROKEN.
+. *Replayable*: the archived evidence record alone (no API read) reproduces the verdict.
+. *Infra is never PR-BROKEN*, except `workflow-cannot-start` as defined in 3.3 (ruling on 3.5):
+  `Billing`, `RunnerUnavailable`, `RateLimited` and `Timeout` never yield PR-BROKEN, and a
+  `StartupFailure` yields it only when the PR's diff touches that workflow and it starts on `T`.
+. *No pass on absence*: READY implies every `c ∈ R(p)` has `obs(H,c) = Pass`.
+. *Monotone in fixes*: turning one failing head observation into `Pass`, all else equal, never
+  moves a verdict from READY to anything else, and never from CI-BROKEN to PR-BROKEN.
+
+=== 3.7 Where the type lives and who implements it
+
+* *Most elegant and correct (recommended)*: the type, the derivation and a golden fixture corpus
+  (`docs/design/pr-verdict/fixtures/*.json`: evidence → expected verdict, one per arm and per
+  property counter-example) live *here*; the single implementation is in
+  `cicd-squabbler/crates/squabble-core` as a new `verdict` module beside `board::classify`, with a
+  conformance test that reads the corpus at a pinned proven-cicd SHA, and Creusot contracts for
+  properties 3-5 (squabbler already carries a `verification/` Creusot crate, and the Creusot gate
+  is here). One implementation, one spec, proofs on the trajectory we already follow.
+* *Alternative*: a total Idris2 `classify` in `src/Proven/PrVerdict/`, compiled to C like
+  `dist/proven-lock`, with facts extracted in bash and jq -- the pattern the lock gate uses. Most
+  proof-native, but it gives the estate two classifiers (squabbler's board and this), which is a
+  category-18 drift risk unless squabbler calls the binary.
+
+=== 3.8 Differential gating at merge time
+
+The steward's verdict is *advice*. The merge gate (`CI/gate`, later A3 `estate-gate`) decides.
+Today the gate is absolute: inherited failures block. To make "blocked only by failures it
+introduces" true at merge time:
+
+* *Option 1 -- most elegant (recommended)*: `ci-gate` gains a per-profile `"differential": true`.
+  For each required check that fails on the head, the gate reads the same check at the base tip;
+  if it fails there with an *inheriting signature* (`s ~ s'`, 3.2: both complete, head failures ⊆ base failures), the gate passes it with the description
+  `inherited: <check> red on <base>@<sha7>` and the step summary lists it. Three guards:
+  a *base-red budget* (an inherited failure older than 7 days on the base blocks again);
+  *complete-signature inheritance* (a new failure inside a red check still blocks; a weak signature
+  -- no complete list of failing tests -- never establishes
+  inheritance, so the gate blocks and the steward routes the base defect to S-work); and
+  *freshness*: every `inherited:` success is tied to the base SHA it was judged against, and the
+  gate's default-branch evaluator, which already runs on every completed workflow run of the
+  default branch, re-evaluates each open PR whose standing status begins `inherited:` whenever the
+  base tip moves. If the check is now green on the new tip while still red on the head, the status
+  becomes `failure`. The residual window between the base turning green and that re-evaluation is
+  the same last-writer-wins window documented for the interim gate (`docs/CI-GATE.adoc`, "Residual
+  limit"); the stronger control is `strict_required_status_checks_policy: true` (head must be up
+  to date with base). *Owner ruling 2026-11-30: any repository with `"differential": true` has
+  `strict_required_status_checks_policy: true` in its Gate ruleset* (Appendix C): an `inherited:`
+  pass is only ever judged against a head that already contains the current base tip, which closes
+  the residual window, at the cost of an update-branch whenever the base moves. Repositories
+  without `"differential": true` keep `strict` false.
+  Canaried on this repository first (section 4.3).
+* *Option 2 -- most dependable and auditable*: an *acknowledged-breakage ledger*,
+  `profiles/ci-gate/<owner>/<repo>.broken.json`, entries `{check, base_sha, signature, until,
+  issue}`, opened by the steward as a draft PR here and merged by the owner. The gate passes an
+  inherited failure only if a ledger entry matches. Slower (an owner merge per breakage) but every
+  pass-through is a reviewed, expiring waiver, matching the estate rule that waivers are explicit
+  and expire.
+* *Alternative path (out of the box)*: a *merge queue* (`merge_group`) runs required checks on the
+  actual merge result, which removes `CuredOnBase` and staleness entirely; it does not by itself
+  handle inherited reds, so it complements Option 1 rather than replacing it. *Limit*: GitHub
+  offers merge queues only to organisation-owned repositories, so it is unavailable for repositories
+  under the hyperpolymath user account (standards `scripts/retire-phantom-contexts.sh` header); it
+  applies to organisation repositories such as metadatastician's only. A further option is
+  the "not rocket science" rule taken to its end: when `main` goes red, the steward opens a revert
+  PR of the culprit commit found by bisect over first-parent history, so the base is restored
+  rather than routed around. Revert PRs need owner merges.
+
+Security aspect: Option 1 lets a red check pass at merge; the guard is that the gate reads the base
+from the API at evaluation time on the default-branch evaluator, which a PR cannot edit (the tamper
+guard's argument). Standards has no differential rule yet; proposing one is listed in 6.5.
+
+*Owner ruling 2026-11-30: Option 1* (live differential, signature match, 7-day base-red budget),
+canaried on this repository first.
+
+== 4. Required checks: "required" never means "can never pass"
+
+=== 4.1 One required context per repository
+
+Each repository's ruleset requires *exactly one* context: the gate's (`CI/gate` now; the A3 name
+`estate-gate` later, changed by one pin and one name). Everything else is a profile entry the gate
+reads. Adding a check never touches a ruleset; a phantom can only exist in one place, and the
+steward checks that place daily.
+
+History, so nobody trips on it: the owner decided on 2026-11-17 to *retire* `CI/gate` (standards
+`scripts/retire-phantom-contexts.sh`, whose default target is `CI/gate`), because its publisher had
+not merged and 368 of 443 open PRs were stuck on it. The publisher has since merged here. For the
+pilot cohort the owner has ruled (2026-11-30) to keep one gate context per repository and retire
+the *other* phantoms, only after the canary evidence. So that script must never run on a pilot
+repository without explicit `--context` arguments (Appendix C).
+
+=== 4.2 Required set per profile class
+
+Keyed on the standards capability vocabulary (`.machine_readable/template-capability-gates.toml`,
+28 capabilities, 11 presets). W49 enforces CRG D (unit, smoke, build; p2p with N/A allowed); the
+C-grade categories come in later waves as layer-2 primitives land.
+
+[cols="1,3,2",options="header"]
+|===
+|Class |Profile entries (all behind the one context) |Advisory (never required)
+|baseline (every repo) |`scan / gitleaks`, `scan / shell-secrets`, estate audit `governance` and `hygiene`, `Proven lock gate`, `proven / verdict` |coverage collector, test-evidence observatory, badges, metrics
+|rust |baseline + `scan / rust-secrets` + rust-ci (fmt, clippy, test, doc, MSRV) |creusot (until canaried per repo)
+|proof (agda / rocq / lean / tla) |baseline + the matching prover gate for each prover present |cross-prover recheck legs until canaried
+|idris2 |baseline + `proven / verdict` with an Idris2 runner (umbrella v0.2 toolchain) |idris2-abi policy
+|zig, elixir, julia, deno |baseline; `proven / verdict` with that language's runner |--
+|ada/spark |baseline + spark gate |--
+|docs-data |baseline minus `proven / verdict` categories (N/A with reasons) |docs link check (unimplemented)
+|===
+
+=== 4.3 The canary rule
+
+A check may become *required* in repository R only when all of these hold, recorded as evidence in
+the profile (new optional member `canary: {sha, run_id, negative_run_id, at}` per entry, validated
+by `validate-ci-gate-profile.sh`):
+
+. *Green on its own home first*: a reusable or gate defined here is green on *this repository's*
+  `main` (dogfood) before any other profile may list it.
+. *Green on R's default branch*: the entry has a successful, completed run on R's default-branch
+  head within the last 14 days.
+. *Proven able to fail*: one recorded run in which it failed on a planted defect (standards
+  SCAFFOLD-LIFECYCLE L193-195, "a gate is proven by making it fail").
+. *Unconditional*: its workflow has no path filter and no `if:` that skips it on `pull_request` or
+  `push` to the default branch (already a profile rule).
+
+The steward re-checks 2 daily; an entry that goes red on base is CI-BROKEN for every PR (not a
+blocker of authors) and is repaired at source, or demoted by a draft PR here.
+
+=== 4.4 Retiring what cannot pass
+
+For each pilot repository, the steward lists ruleset contexts with no producer (`Phantom`) and
+callers that cannot start (retired `pull_request_target` guard caller; callers pinned at a SHA no
+longer reachable). Producer fixes are Sonnet PRs; ruleset edits are the owner's
+(standards' `scripts/retire-phantom-contexts.sh`, report-only unless the owner passes `--apply`).
+
+*Order (owner ruling 2026-11-30, second ruling the same day).* The first ruling put rulesets and phantom
+retirement *after* the canary evidence. For the gate ruleset that is right. But a phantom that is
+not the gate context (proven-tests-and-benches #114 waits on 16 of them) blocks *every* PR on that
+branch, including the S8 caller PR that must merge before the gate can show a green run on the
+default branch -- so the canary evidence can never arrive. (A missing `CI/gate` alone does not
+deadlock: the caller PR's own `gate-pr` job posts it.) *Owner ruling 2026-11-30: two phases, as follows*
+(confirmed through the hub):
+
+. *Phase 1, before canary*: retire the phantoms that are *not* the gate context. This only removes
+  requirements that nothing can ever satisfy; it adds none and weakens no running check.
+. Merge the S8 caller PR; collect the canary evidence (4.3).
+. *Phase 2, after canary*: add the one-context gate ruleset (Appendix C).
+
+Phantom retirement in phase 1 is limited to contexts no profile will produce; the gate context is
+never retired on a pilot (Appendix C).
+
+== 5. Pilot cohort (15 repositories)
+
+Selection rule: every language/profile class at least once, the eight queue repositories, and the
+three layers' own repositories (a framework that does not run on itself is not proven).
+
+[cols="1,2,4",options="header"]
+|===
+|Repository |Class |Why
+|proven-cicd-and-workflows |gates, bash, Idris2, Rust tool |Canary home: every gate is green here first. Has a live `CI / gate`; differential mode is tried here first.
+|proven-tests-and-benches |layer 2, multi-language kit |Its own PRs are the canonical victims of phantom contexts (#114 blocked by 17 never-reporting checks). Must dogfood the umbrella (its caller PR #124).
+|cicd-squabbler |Rust + SPARK |The steward's home; Rust class with a SPARK obligation the Rust mother alone does not cover.
+|rsr-template-repo |template |Source of the 40-workflow sprawl and of the retired guard caller; a fix here reaches every future repository.
+|ijson-jcs (queue) |rust library |Profile already here, caller not on `main`: the fastest route to a real green `CI/gate`. A JCS serialiser is exactly where property and fuzz (categories 9, 11) apply next.
+|arghda-core (queue) |rust + agda |Mixed Rust and Agda: exercises rust-ci plus the agda gate under one verdict.
+|atoma (queue) |zig + multi-prover |Zig with Agda, Rocq, Idris2 and Lean files and ~220 shell scripts; the hardest detection case for the umbrella.
+|snifs (queue) |idris2 + elixir + zig |Polyglot; has a `TEST-NEEDS.adoc` to reconcile with `.proven.toml` (scope rule: declare every category).
+|bofj-kitt (queue) |docs/data-heavy, A2ML |Already has `.proven.toml` and a `proven.yml` caller: the first repository where `proven / verdict` can be read live; mostly N/A categories, so it tests that N/A reasons are honest.
+|kyq (queue) |*unknown* |Not readable anonymously (private, renamed or another owner). Class to be read by a session with access; kept because the owner queued it.
+|idris2x (queue) |idris2 (by name) |Not readable anonymously. Pure-Idris2 class, needs the umbrella's Idris2 runner (v0.2).
+|hvn-dehallucinator (queue) |*unknown* |Not readable anonymously. Kept because queued.
+|mathesis |proof (agda/rocq/lean) |`main` was red on its required prover job: the reference CI-BROKEN `Inherited` case for differential gating.
+|echo-types |pure Agda |Proof class with 162 `.agda` files; profile here; tests the agda gate at scale.
+|Protoctist.jl |julia |Julia mother candidate and the original recurring-failure case.
+|===
+
+Swap rule: if a queue repository turns out archived or out of the owner's scope, replace it with
+tsunami-breaker (Elixir) or ZeroInflatedCounts.jl (Julia, other organisation).
+
+== 6. Work packages
+
+Estimates are *estimates* (focused agent-hours, not calendar), ordered by dependency.
+
+=== 6.1 Sonnet: implementation
+
+[cols="1,4,1,4",options="header"]
+|===
+|WP |Work |Est. |Done when
+|S1 |*Evidence extractor* `scripts/pr-evidence.sh OWNER/REPO PR` (read-only `gh api`, extends `inspect-pr-ci.sh`): head, base-tip and merge-base observations, workflow runs incl. zero-job, signatures marked strong or weak (failing-test identities where the run reports them), mergeability, ruleset contexts. JSON schema `docs/design/pr-verdict/evidence.schema.json`. |4 h |Schema-valid JSON for every open PR in proven-cicd and 3 fixture repos; a fake-`gh` test covers startup_failure, billing annotation, 304, pagination, null mergeable.
+|S2 |*Fixture corpus* here: ≥ 1 fixture per verdict arm, per `BrokenCause`, per property counter-example (≥ 30). |3 h |`tests/pr-verdict-fixtures.sh` validates every fixture against the schema; reviewed in a draft PR.
+|S3 |*Verdict module* in squabble-core (`verdict.rs`), map from `board::Reason` plus base evidence; `squabble verdict --json`. Conformance test reads the corpus at a pinned proven-cicd SHA. |6 h |All fixtures pass; mutation of any derivation step fails ≥ 1 fixture; `MergeabilityUnknown` no longer reachable as a verdict.
+|S4 |*Creusot contracts* for properties 3-5 on `verdict.rs`. |4 h |Creusot gate here green on squabbler; one planted violation refused.
+|S5 |*Canary evidence* in profiles: `canary` member, validator rules, negative controls. |3 h |`tests/ci-gate.sh` and new controls pass; existing 20 profiles still validate (member optional until wave 2).
+|S6 |*Differential `ci-gate`* (Option 1, behind `"differential": true`), signature compare, base-red budget. |8 h |Offline controls for complete-subset pass, new-test block, generic-annotation (weak) block, count ≠ identities block, budget expiry, base-tip move re-evaluates `inherited:` statuses (green base flips them to failure), base unreadable → fail closed; enabled on proven-cicd only; one live PR evaluated; *`strict_required_status_checks_policy` is `true` on every repository where `"differential": true` is set* (owner ruling 2026-11-30; a control checks that no profile sets the flag without the owner-applied ruleset being recorded as strict).
+|S7 |*Pilot phantom and start-failure report* per pilot repository (needs API access, see 6.3). |2 h |Table: ruleset contexts, producer present?, retired callers present?; handed to owner.
+|S8 |*Pilot rollout*: per pilot repo one draft PR: render `ci-gate.yml` via `ci-gate-caller.sh render`, add or repin `proven.yml` caller, write `.proven.toml` with D-grade categories and N/A reasons, delete the retired guard caller (a file deletion inside the PR, owner reviews). |1-2 h per repo |PR open as draft; `proven / verdict` and `CI/gate` both report on it; steward verdict READY, NEEDS-REVIEW or WAITING-ON-OWNER (not PR-BROKEN from our own change).
+|S9 |*Drift comparator* in squabbler `chains`: compare each caller with the template at its pin and the latest released pin; `squabble drift --json`. |4 h |Detects edited caller, stale pin, leftover guard caller, missing lock entry on fixtures; no writes.
+|S10 |*Category declaration*: extend `.proven.toml` schema with `[taxonomy]` declaring all 18 categories as `enforced`/`na(reason)`/`planned(until)`; advisory census report job. |4 h |Census table per pilot repo generated from manifests; undeclared category → advisory warning (enforcing in wave 2).
+|S11 |*Layer-2 invocation contract* (`docs/design/LAYER2-CONTRACT.adoc` here, mirrored in proven-tests-and-benches): `kit/run <category> --lang <l> --root <dir> --report <path>`, exit 0 pass / 1 fail / 2 not performed, report schema v2 with an executed-count > 0; the umbrella's `category` job calls it at a pinned PTB tag for categories it does not run natively. Wire the first one (regression or E2E, whichever of PTB #128 lands first). |6 h |One category runs in `proven.yml` through the PTB kit at a pin, on proven-cicd and one pilot; exit 2 fails the verdict; PTB's v1-vs-v2 report defect fixed upstream first (6.5).
+|===
+
+=== 6.2 Haiku: daily verdict sweep
+
+[cols="1,4,1,4",options="header"]
+|===
+|WP |Work |Est. |Done when
+|H1 |Daily at 13:00Z (the estate master schedule): run `squabble verdict` over the cohort, write `docs/evidence/pr-verdicts/<date>.json` holding, per PR, the *full evidence record* of 3.2 as observed at `evidence_at` (S1 schema: head, base-tip and merge-base observations with signatures, ruleset contexts, review decision, unresolved threads, labels, draft flag, mergeability) plus the verdict, and a table (one row per PR: verdict, cause, next actor, evidence SHA). Until S3 lands, use `squabble board` and map reasons by hand with the table in 3.3, marking `ChecksRed` as "split pending". |20 min/day |Every open pilot PR in exactly one row; row count equals the open-PR count read the same minute; replaying each archived record gives the stored verdict.
+|H2 |For each *new* CI-BROKEN cause (by check + signature): open one issue here naming check, base SHA, signature, cause; assign to Sonnet. Never more than one issue per cause. |-- |No duplicate issues; each cause links its fix PR within 2 days or is escalated to the owner list.
+|H3 |*Close-list*: SUPERSEDED/CONFUSED PRs with the reason and the newer PR; posted to the hub, never acted on. |-- |Owner can close from the list without opening each PR.
+|H4 |*Owner list*: WAITING-ON-OWNER and READY PRs, grouped by repository. |-- |Owner sees exactly what needs them.
+|===
+
+=== 6.3 Owner-only actions
+
+. Merge or reject this design. (Rulings on 3.4, 3.5 and 3.8 were given 2026-11-30 and are recorded above.)
+. Grant read API access to the pilot repositories (ruled: the hub attaches them and runs the evidence exports in Appendix A; this
+  session's `add_repo` was refused; without it S1, S7 and H1 cannot read live evidence), or create
+  a fine-grained read-only token as a secret in cicd-squabbler for a scheduled sweep.
+. Per pilot repository: phase 1, before the canary, retire the non-gate phantom contexts (standards
+  `retire-phantom-contexts.sh --context ... --apply`); phase 2, after the canary evidence, add the one-context gate ruleset (ruled 2026-11-30, 4.4).
+. Cut the pending tags (v0.1.0 `ee40ae1`, v0.1.1 `95db2ad`, v0.1.2 `9009d1d`) so callers pin a
+  named release.
+. Apply `gate-change-approved` on S5 and S6 PRs (they touch gate files). Agents never apply it.
+. Merge rollout PRs; close from the close-list.
+
+=== 6.4 Order for the week
+
+. Mon-Tue: S1, S2 (parallel); H1 starts on `board` with the manual map.
+. Tue-Wed: S3, S5; S7 once access is granted; owner retires phantoms in the pilot.
+. Wed-Thu: S8 on the 15 pilots (proven-cicd, PTB, squabbler first); S6 canary here.
+. Thu-Fri: S4, S9; H1 on `squabble verdict`.
+. Sat-Sun: S10, S11; review of the week's verdict tables against the done-criteria in section 0.
+
+=== 6.5 Beyond this repository (keep on the cross-repo list)
+
+* *standards*: machine-readable `testing-taxonomy.json` (18 categories, 14 aspects, 7 bench
+  categories, with applicability); fix the version string and the grade contradictions; ratify
+  ER-A8; add a differential-gating rule (none exists; only issue #1070 "pre-existing red checks");
+  settle `CI/gate` vs A3 `estate-gate` naming.
+* *rsr-template-repo*: cut the template's ~40 workflows to the thin callers; drop the retired
+  `ci-gate-tamper-guard-caller.yml` and the `pull_request_target` secret-scanner trigger.
+* *proven-tests-and-benches*: make the framework write report schema v2 (its own output fails its
+  own validator today); add category 18 to `taxonomy-v2.json`; stop `ci-build.sh` exiting 0 after
+  `SKIPPED` steps; land #128; real property, fuzz and mutation drivers; publish `proven-evidence`
+  as a release binary; implement the S11 entry point for E2E, reflexive, regression, contract and
+  drift; exit 2 = not performed.
+* *cicd-squabbler*: real ROADMAP and ARCHITECTURE; SPARK proof job in CI; `--open-fix-pr` executor
+  (draft PRs only) after S9.
+* *GitHub organisation*: the `pull_request_target` default block from 2026-12-02 will start-fail any
+  remaining guard callers estate-wide; the steward classifies those as CI-BROKEN `Infra
+  StartupFailure`, but the wave rollout should remove them first.
+
+=== 6.6 Implementer findings, accepted provisionally (hub 2026-11-30; the owner confirms)
+
+Found by the S1 and S2 implementation (draft PRs #192 and #193). Each is *provisional, hub 2026-11-30*
+until the owner confirms it; the design text above is not yet changed for them.
+
+[cols="1,4",options="header"]
+|===
+|Id |Finding and provisional ruling
+|S1-1 |"Process completed with exit code N." is emitted by every failed step and is never a failure identity. *Provisional: boilerplate is non-identifying.* Largely subsumed by the 3.2 revision in 7208a2e (annotation messages alone are never strong); the extractor keeps boilerplate out of `messages` and S1 must be aligned to complete-set signatures (count equals identities).
+|S1-2 |Review-thread resolution is only readable through GraphQL; an agent session records `review_threads = null`. *Provisional: `null` with thread resolution required is a NEEDS-REVIEW blocker `threads-unknown`; never READY on absence.*
+|S1-3 |The extractor does not compute the producer map (Appendix A step 9), so `Phantom` and `TriggerGap` cannot be derived from a record. *Provisional: add S1b, a producer-map extractor, this week.*
+|S2-1 |Step 7 owner acts "a question in the latest steward note" and "a ruleset, secret, tag or settings change named in the PR" have no evidence field. *Provisional: an explicit `pull.owner_acts` input (a list of named acts the steward records); step 7 reads it.*
+|S2-3 |CI-BROKEN `{cause, checks}` has one cause but checks can differ in cause. *Provisional: report the cause of the first matching clause in step-4 order; `checks` lists every matching check.*
+|S2-4 |The `ReviewBlocker` and `SupersededReason` vocabularies are unenumerated. *Provisional: adopt `changes-requested`, `unresolved-threads`, `approvals-missing`, `blocked-unexplained`, `threads-unknown`; and `head-already-landed`, `empty-diff`, `newer-duplicate`, `base-branch-gone`, `base-not-default-or-release`, `bump-superseded`.*
+|===
+
+== 7. Choices, labelled
+
+[cols="2,3,3,2",options="header"]
+|===
+|Choice |Most elegant / correct |Most dependable / secure |Recommended
+|Pending PRs |Unsettled with deadline (3.4 A) |Fold into NEEDS-REVIEW (3.4 B) |A -- *ruled*
+|Workflow-edit start failure |PR-BROKEN when the PR edits that workflow (3.5) |Always Infra |Refinement -- *ruled*
+|Verdict implementation |squabble-core + corpus here + Creusot (3.7) |same |squabble-core
+|Inherited reds at merge |Live differential with signature + budget (3.8 Opt 1) |Reviewed expiring ledger (3.8 Opt 2) |Opt 1, canaried here -- *ruled*
+|Required contexts |Exactly one per repository (4.1) |same |one
+|Base drift |Merge queue (3.8 alt; organisation repositories only) |Update-branch via CuredOnBase |CuredOnBase; merge queue only where an organisation owns the repository
+|Steward runtime |Scheduled workflow in squabbler with a read-only token |Haiku session running the CLI |Haiku session this week (no new secret); workflow in wave 2
+|===
+
+Aspects to watch: *security* -- the steward is read-only and the gate's differential read happens
+only in the default-branch evaluator; *privacy* -- evidence files hold check names and SHAs, no
+logs (logs can hold secrets; `inspect-pr-ci.sh` already refuses them); *cost* -- one sweep per day
+over 15 repositories is a few hundred REST calls, inside the conditional-request budget the gate
+already uses; *observability* -- the dated JSON verdict tables are the audit trail; *reversibility*
+-- every change is a draft PR, every gate change is behind a profile flag and canaried here first.
+
+[appendix]
+== Evidence export for the hub (read-only)
+
+Ruled 2026-11-30: the hub attaches the pilot repositories to itself and runs these exports; the
+Sonnet S1 extractor later replaces them. All reads; no logs (logs can hold secrets).
+
+*Repositories* (`owner/name`; three owners unconfirmed because they were not anonymously readable):
+`hyperpolymath/proven-cicd-and-workflows`, `hyperpolymath/proven-tests-and-benches`,
+`hyperpolymath/cicd-squabbler`, `hyperpolymath/rsr-template-repo`, `hyperpolymath/ijson-jcs`,
+`hyperpolymath/arghda-core`, `hyperpolymath/atoma`, `hyperpolymath/snifs`, `hyperpolymath/bofj-kitt`,
+`hyperpolymath/mathesis`, `hyperpolymath/echo-types`, `hyperpolymath/Protoctist.jl`,
+`?/kyq`, `?/idris2x`, `?/hvn-dehallucinator` (resolve owner first).
+
+Per repository `R` (page every list with `per_page=100&page=N`; do not trust `--paginate` alone):
+
+. `repos/R` -> `default_branch` (call it `D`), `archived`, `visibility`, `owner.type`.
+. `repos/R/rules/branches/D` -> every `required_status_checks` context, with its ruleset id and
+  `integration_id`.
+. `repos/R/rulesets?includes_parents=true`, then `repos/R/rulesets/{id}` for each ->
+  `source_type`, `enforcement`, full `rules` (needed for Appendix C).
+. `repos/R/commits/D` -> base tip `T`. For `T`: `commits/T/check-runs?filter=latest`,
+  `commits/T/status`, `actions/runs?head_sha=T`.
+. `repos/R/pulls?state=open` -> per PR `N`: `number`, `head.sha`, `head.ref`, `head.repo.full_name`,
+  `base.ref`, `draft`, `labels`, `user.login`, `updated_at`.
+. Per PR: `pulls/N` (`mergeable`, `mergeable_state`; if `null`, re-read twice 10 s apart),
+  `pulls/N/reviews`, `pulls/N/files` (names only), `compare/T...{head.sha}` -> `merge_base_commit.sha`
+  (`M`), `ahead_by`, `behind_by`.
+. Per PR head `H` and per `M`: `commits/{sha}/check-runs?filter=latest`, `commits/{sha}/status`,
+  `actions/runs?head_sha={sha}` (keep `id`, `name`, `path`, `event`, `status`, `conclusion`,
+  `run_attempt`, `created_at`; a `startup_failure` run has no check runs).
+. Per check run with `conclusion` in `failure`, `timed_out`, `cancelled`, `action_required`:
+  `check-runs/{id}/annotations` (messages only; this is the failure signature input).
+. Producer map: shallow-clone `R` at `T` and list, per workflow file, its `name:`, `on:` triggers,
+  any `paths:`/`paths-ignore:` and job-level `if:`, and each job's display name. A required context
+  with no producer here is `Phantom`.
+
+Output: one JSON document per repository, `{repo, read_at, default_branch, T, rulesets,
+required_contexts, base_obs, producers, prs:[{number, H, M, mergeable, mergeable_state, reviews,
+files, head_obs, merge_base_obs, annotations}]}`. S1's schema adopts this shape.
+
+[appendix]
+== Release tags (owner cuts them)
+
+All three commits are on `main` here. Tag each with an annotated tag (`git tag -s` if the owner's
+key is available, to match the signed-commit rule on `main`), push the tag, then make a GitHub
+release from it with the notes below.
+
+[cols="1,3,1",options="header"]
+|===
+|Tag |Commit |PR
+|`v0.1.0` |`ee40ae1ad4b14ed20392a382612ee92b41fdeace` |#168
+|`v0.1.1` |`95db2ad72d4886b53973859d9343940d66e4dccc` |#171
+|`v0.1.2` |`9009d1dbc49301d098aa3c921f685de4d2ee8e85` |#174
+|===
+
+Release notes (honest, no overclaim):
+
+*v0.1.0* -- First release of the proven umbrella reusable workflow `proven.yml` (jobs plan,
+integrity, lock, category, bench, verdict), its caller template, the `.proven.toml` manifest schema
+`proven/manifest/v1`, the Rust `tools/proven-gate` crate (detect, integrity, bench gate) and
+`docs/PROVEN-ADOPTION.adoc`. One required context: `proven / verdict`. It enforces four test
+categories of the standards taxonomy's eighteen (unit, smoke, build, p2p), with N/A reasons and
+expiring waivers visible in the verdict, and a Six Sigma bench gate against the mean of the last ten
+`main` runs. It fails closed on a missing or invalid manifest and on zero executed tests. Known
+limits: a Rust-workspace consumer could not build the gate (fixed in v0.1.1); julia, deno, idris2,
+gleam and ocaml runners are not provided.
+
+*v0.1.1* -- The gate builds inside a Rust-workspace consumer and fails loudly if it cannot build;
+the stamped lock gate is 0.3.3 and runs on `merge_group`. Also: a counted shell coverage gate for
+this repository's own scripts (#161). No change to the four categories.
+
+*v0.1.2* -- The gate's suite is built outside the consumer's workspace; repository-wide commands
+run once (`<category>-all`); zero-test output is a failure for zig and shell, and the shared parser
+accepts only anchored count forms. Also on this commit: the coverage-tracer tests are gated
+(#172), Rocq `Admitted` detection without comment false positives (#136), the code-hygiene pin
+repaired (#175), and advisory-autofix phase 1, which is a scheduled audit that opens one signed PR
+and is advisory only (#153). No new test categories.
+
+[appendix]
+== Pilot rulesets and phantom retirement (owner applies; ruled order: phantoms first, gate after canary)
+
+Precondition for step 1 (the gate ruleset) per repository: the profile entry for every required check carries canary evidence
+(4.3), the caller sits on the default branch, and the gate context has posted `success` on the
+default-branch head. Step 2 has no canary precondition (see the ruling below).
+
+Owner ruling 2026-11-30 (4.4): step 2 below (non-gate phantoms only) runs *first*, before the caller
+PR and the canary; step 1 runs after the canary evidence. If a repository's
+Branch-Floor ruleset already lists `CI/gate` by hand, step 1 adds nothing for that repository.
+
+*1. Add one gate ruleset* (a separate ruleset, so Branch-Floor stays as canon defines it):
+
+[source,json]
+----
+{
+  "name": "Gate",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "rules": [
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [ { "context": "CI/gate", "integration_id": 15368 } ]
+      }
+    }
+  ]
+}
+----
+
+Apply: `gh api -X POST repos/OWNER/NAME/rulesets --input gate-ruleset.json`. Per repository the
+only field that changes is the context: `CI / gate` for `hyperpolymath/proven-cicd-and-workflows`
+(its existing ruleset already requires it; add nothing there), `CI/gate` for every other pilot.
+`integration_id` 15368 is the GitHub Actions app; it stops a hand-posted status from satisfying
+the rule. *Verify on the first repository* that the gate's status is attributed to that app
+before applying it elsewhere; if not, drop `integration_id`. `strict` is `false` in the JSON above
+for a repository *without* `"differential": true`: `CuredOnBase` handles staleness without forcing
+every PR to rebase. *For any repository whose profile sets `"differential": true`, set
+`"strict_required_status_checks_policy": true`* (owner ruling 2026-11-30, 3.8): the owner applies
+the ruleset with that one field changed, and S6 records which repositories are strict.
+
+*2. Retire the other phantoms*, from a standards checkout, report mode first:
+
+[source,shell]
+----
+bash scripts/retire-phantom-contexts.sh --repo OWNER/NAME \
+  --context '<phantom 1>' --context '<phantom 2>'          # report only
+bash scripts/retire-phantom-contexts.sh --repo OWNER/NAME \
+  --context '<phantom 1>' --context '<phantom 2>' --apply  # after reading the report
+----
+
+The phantom list per repository is the set of required contexts from export step 2 with no
+producer in export step 9. *Never* run it on a pilot without `--context`: its default retires
+`CI/gate` itself. *Never* pass `CI/gate` (or `CI / gate`) for a pilot whose gate ruleset is in
+place. Exit 3 means a REFUSED, UNKNOWN or WROTE-UNVERIFIED row: stop and read it.

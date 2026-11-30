@@ -1,0 +1,178 @@
+{
+  "name": "ready-gate-files-with-label-applied",
+  "description": "Gate files are touched but the owner's gate-change-approved label stands: not an owner act any more.",
+  "covers": [
+    "arm:READY",
+    "step:7"
+  ],
+  "evidence": {
+    "schema": "proven/pr-evidence/v1",
+    "repo": "o/r",
+    "pr": 5,
+    "evidence_at": "2026-11-30T13:00:00Z",
+    "proven_cicd_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "timeout_minutes": 180,
+    "head": {
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tree": "1111111111111111111111111111111111111111",
+      "ref": "feature",
+      "repo": "o/r"
+    },
+    "base": {
+      "ref": "main",
+      "exists": true,
+      "default_branch": "main",
+      "is_default": true,
+      "declared_release_branch": false,
+      "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tip_tree": "2222222222222222222222222222222222222222",
+      "merge_base": "cccccccccccccccccccccccccccccccccccccccc",
+      "ahead_by": 1,
+      "behind_by": 0,
+      "compare_status": "ahead"
+    },
+    "pull": {
+      "draft": false,
+      "author": "alice",
+      "author_is_bot": false,
+      "title": "Fix widget",
+      "labels": [
+        "gate-change-approved"
+      ],
+      "mergeable": true,
+      "mergeable_state": "clean",
+      "changes_requested": false,
+      "approvals": 1,
+      "reviewers": [],
+      "required_approvals": 1,
+      "requires_thread_resolution": true,
+      "review_threads": {
+        "total": 0,
+        "unresolved": 0,
+        "truncated": false
+      },
+      "review_threads_error": null,
+      "files": [
+        {
+          "filename": "src/lib.rs",
+          "status": "modified"
+        }
+      ],
+      "touches_gate_files": [
+        ".github/workflows/ci-gate.yml"
+      ]
+    },
+    "superseded_inputs": {
+      "head_is_ancestor_of_tip": false,
+      "tree_equals_base": false,
+      "newer_duplicate_prs": [],
+      "newer_same_head_sha_prs": [],
+      "newer_bump_prs": []
+    },
+    "required": [
+      {
+        "context": "build",
+        "sources": [
+          "ruleset"
+        ],
+        "ruleset_id": 1,
+        "integration_id": 15368,
+        "profile_workflow": null,
+        "producer": null
+      },
+      {
+        "context": "test",
+        "sources": [
+          "ruleset"
+        ],
+        "ruleset_id": 1,
+        "integration_id": 15368,
+        "profile_workflow": null,
+        "producer": null
+      }
+    ],
+    "obs": {
+      "head": {
+        "build": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        },
+        "test": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        }
+      },
+      "base_tip": {
+        "build": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        },
+        "test": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        }
+      },
+      "merge_base": {
+        "build": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        },
+        "test": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        }
+      },
+      "base_nearest": {
+        "build": {
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "obs": {
+            "state": "Pass",
+            "source": "check_run",
+            "conclusions": [
+              "success"
+            ]
+          }
+        },
+        "test": {
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "obs": {
+            "state": "Pass",
+            "source": "check_run",
+            "conclusions": [
+              "success"
+            ]
+          }
+        }
+      }
+    },
+    "workflow_runs": {
+      "head": [],
+      "base_tip": []
+    },
+    "producers": null,
+    "limitations": [
+      "fixture"
+    ]
+  },
+  "expected": {
+    "verdict": "READY"
+  }
+}

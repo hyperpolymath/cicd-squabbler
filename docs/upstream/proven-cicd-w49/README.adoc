@@ -1,0 +1,7 @@
+= Vendored read-only copy (do not edit here)
+
+Source: hyperpolymath/proven-cicd-and-workflows
+* CI-PROGRAMME-2026-W49.adoc from refs/pull/194/head = fe7bd2517bd42de127d546583aaffcd6d80d1dd6
+* pr-verdict/ from refs/pull/193/head = c66eb82c1341e239c4323fc88bfef770a8584e3c
+
+Copied by the hub session 2026-11-30 so the S3 implementer can read the design inside this repo. Re-vendor on change; the canonical copy lives upstream.
