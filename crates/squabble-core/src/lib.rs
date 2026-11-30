@@ -27,6 +27,7 @@ pub mod outcome;
 pub mod polarity;
 pub mod rules;
 pub mod startup;
+pub mod verdict;
 
 use gate::{Gate, GateState};
 use moves::{LicenceFinding, Move};
