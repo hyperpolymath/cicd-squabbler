@@ -154,6 +154,15 @@ fx("monotone-introduced-failure-fixed"; ["arm:READY", "prop:7"];
 fx("ci-broken-inherited"; ["arm:CI-BROKEN", "cause:Inherited", "step:4", "prop:3"];
    "Same strong signature red on head and base tip: not the author's fault.";
    with_test(failed(strong("t1")); failed(strong("t1")); failed(strong("t1"))); {verdict: "CI-BROKEN", cause: "Inherited", checks: ["test"]}),
+fx("pr-broken-weak-head-names-part-of-failures"; ["arm:PR-BROKEN", "step:3", "prop:3"];
+   "The head signature is weak and names only t1; the base's complete signature is {t1,t2}. t1 is on the base but the head's other failures are unnamed, so inheritance is never shown: stays PR-BROKEN (v2 corpus gap 1).";
+   with_test(failed(partial(2; ["t1"])); failed(complete(["t1", "t2"])); failed(complete(["t1", "t2"]))); {verdict: "PR-BROKEN", introduced: ["test"]}),
+fx("pr-broken-strong-flag-but-count-mismatch"; ["arm:PR-BROKEN", "step:3", "prop:3"];
+   "The record says strength=strong but failed_count (2) differs from the number of identities (1): a verdict function that trusts the flag would call it inherited. Completeness is count == identities, so it is incomplete and the PR is blocked (fail closed; hub, from S3).";
+   with_test(failed({failed_count: 2, strength: "strong", steps: ["cargo test"], messages: [], tests: ["a"]}); failed(complete(["a"])); failed(complete(["a"]))); {verdict: "PR-BROKEN", introduced: ["test"]}),
+fx("ci-broken-pending-past-deadline"; ["arm:CI-BROKEN", "cause:Timeout", "step:4", "prop:2"];
+   "A record that still says Pending although evidence_at is past since + timeout_minutes: the verdict function turns it into Infra Timeout from the record alone, whatever produced it (v2 corpus gap 2).";
+   .obs.head.test = {state: "Pending", since: "2026-11-30T08:00:00Z"}; {verdict: "CI-BROKEN", cause: "Infra", infra: "Timeout", checks: ["test"]}),
 fx("ci-broken-inherited-complete-subset"; ["arm:CI-BROKEN", "cause:Inherited", "step:4", "prop:3"];
    "Both signatures are complete and the head's failing tests {a} are a subset of the base's {a,b}: every head failure is also on the base (7208a2e).";
    with_test(failed(complete(["a"])); failed(complete(["a", "b"])); failed(complete(["a", "b"]))); {verdict: "CI-BROKEN", cause: "Inherited", checks: ["test"]}),
