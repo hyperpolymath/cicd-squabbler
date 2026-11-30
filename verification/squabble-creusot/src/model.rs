@@ -400,7 +400,7 @@ mod verdict_mirror {
 
     fn fail(tests: &[&str]) -> Value {
         json!({"state":"Fail","source":"check_run","check_run_id":1,
-               "signature":{"strength":"strong","steps":["cargo test"],"messages":[],"tests":tests}})
+               "signature":{"failed_count":tests.len(),"strength":"strong","steps":["cargo test"],"messages":[],"tests":tests}})
     }
 
     /// Does the real function put `test` in PR-BROKEN's `introduced` list?
