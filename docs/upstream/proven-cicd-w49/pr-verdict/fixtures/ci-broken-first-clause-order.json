@@ -1,0 +1,236 @@
+{
+  "name": "ci-broken-first-clause-order",
+  "description": "build is Inherited and test is CuredOnBase: the reported cause is the first matching clause in step-4 order (Inherited); `checks` lists every matching check (provisional S2-3).",
+  "covers": [
+    "arm:CI-BROKEN",
+    "cause:Inherited",
+    "cause:CuredOnBase",
+    "step:4"
+  ],
+  "evidence": {
+    "schema": "proven/pr-evidence/v1",
+    "repo": "o/r",
+    "pr": 5,
+    "evidence_at": "2026-11-30T13:00:00Z",
+    "proven_cicd_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "timeout_minutes": 180,
+    "head": {
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tree": "1111111111111111111111111111111111111111",
+      "ref": "feature",
+      "repo": "o/r"
+    },
+    "base": {
+      "ref": "main",
+      "exists": true,
+      "default_branch": "main",
+      "is_default": true,
+      "declared_release_branch": false,
+      "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tip_tree": "2222222222222222222222222222222222222222",
+      "merge_base": "cccccccccccccccccccccccccccccccccccccccc",
+      "ahead_by": 1,
+      "behind_by": 0,
+      "compare_status": "ahead"
+    },
+    "pull": {
+      "draft": false,
+      "author": "alice",
+      "author_is_bot": false,
+      "title": "Fix widget",
+      "labels": [],
+      "mergeable": true,
+      "mergeable_state": "clean",
+      "changes_requested": false,
+      "approvals": 1,
+      "reviewers": [],
+      "required_approvals": 1,
+      "requires_thread_resolution": true,
+      "review_threads": {
+        "total": 0,
+        "unresolved": 0,
+        "truncated": false
+      },
+      "review_threads_error": null,
+      "files": [
+        {
+          "filename": "src/lib.rs",
+          "status": "modified"
+        }
+      ],
+      "touches_gate_files": [],
+      "owner_acts": []
+    },
+    "superseded_inputs": {
+      "head_is_ancestor_of_tip": false,
+      "tree_equals_base": false,
+      "newer_duplicate_prs": [],
+      "newer_same_head_sha_prs": [],
+      "newer_bump_prs": []
+    },
+    "required": [
+      {
+        "context": "build",
+        "sources": [
+          "ruleset"
+        ],
+        "ruleset_id": 1,
+        "integration_id": 15368,
+        "profile_workflow": null,
+        "producer": null
+      },
+      {
+        "context": "test",
+        "sources": [
+          "ruleset"
+        ],
+        "ruleset_id": 1,
+        "integration_id": 15368,
+        "profile_workflow": null,
+        "producer": null
+      }
+    ],
+    "obs": {
+      "head": {
+        "build": {
+          "state": "Fail",
+          "source": "check_run",
+          "check_run_id": 1,
+          "signature": {
+            "failed_count": 1,
+            "strength": "strong",
+            "steps": [
+              "cargo test"
+            ],
+            "messages": [],
+            "tests": [
+              "b1"
+            ]
+          }
+        },
+        "test": {
+          "state": "Fail",
+          "source": "check_run",
+          "check_run_id": 1,
+          "signature": {
+            "failed_count": 1,
+            "strength": "strong",
+            "steps": [
+              "cargo test"
+            ],
+            "messages": [],
+            "tests": [
+              "t1"
+            ]
+          }
+        }
+      },
+      "base_tip": {
+        "build": {
+          "state": "Fail",
+          "source": "check_run",
+          "check_run_id": 1,
+          "signature": {
+            "failed_count": 1,
+            "strength": "strong",
+            "steps": [
+              "cargo test"
+            ],
+            "messages": [],
+            "tests": [
+              "b1"
+            ]
+          }
+        },
+        "test": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        }
+      },
+      "merge_base": {
+        "build": {
+          "state": "Fail",
+          "source": "check_run",
+          "check_run_id": 1,
+          "signature": {
+            "failed_count": 1,
+            "strength": "strong",
+            "steps": [
+              "cargo test"
+            ],
+            "messages": [],
+            "tests": [
+              "b1"
+            ]
+          }
+        },
+        "test": {
+          "state": "Fail",
+          "source": "check_run",
+          "check_run_id": 1,
+          "signature": {
+            "failed_count": 1,
+            "strength": "strong",
+            "steps": [
+              "cargo test"
+            ],
+            "messages": [],
+            "tests": [
+              "t1"
+            ]
+          }
+        }
+      },
+      "base_nearest": {
+        "build": {
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "obs": {
+            "state": "Fail",
+            "source": "check_run",
+            "check_run_id": 1,
+            "signature": {
+              "failed_count": 1,
+              "strength": "strong",
+              "steps": [
+                "cargo test"
+              ],
+              "messages": [],
+              "tests": [
+                "b1"
+              ]
+            }
+          }
+        },
+        "test": {
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "obs": {
+            "state": "Pass",
+            "source": "check_run",
+            "conclusions": [
+              "success"
+            ]
+          }
+        }
+      }
+    },
+    "workflow_runs": {
+      "head": [],
+      "base_tip": []
+    },
+    "producers": null,
+    "limitations": [
+      "fixture"
+    ]
+  },
+  "expected": {
+    "verdict": "CI-BROKEN",
+    "cause": "Inherited",
+    "checks": [
+      "build",
+      "test"
+    ]
+  }
+}

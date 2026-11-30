@@ -58,7 +58,8 @@
       ],
       "touches_gate_files": [
         "scripts/ci-gate-sweep.sh"
-      ]
+      ],
+      "owner_acts": []
     },
     "superseded_inputs": {
       "head_is_ancestor_of_tip": false,

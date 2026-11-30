@@ -18,9 +18,7 @@ holds the *spec side* of the gate-verdict type: the evidence record the verdict 
 
 * `Absent` = no check run or status of that name exists on that SHA. On the head the verdict treats
   it as `NotRun`; on the base it means "no completed observation" (`NeverOnBase`).
-* A failure signature is `strong` only if it holds a failing-test identity or a non-boilerplate
-  failure annotation. `Process completed with exit code N.` and `The operation was canceled.` are
-  emitted by every failed step and are never an identity (otherwise any two red checks would "match").
+* A failure signature is `strong` only if it is *complete* (design 3.2 as revised in 7208a2e): the run reports a failing-test count `n > 0` (`failed_count`, read from the check run title or summary or an annotation) and exactly `n` distinct failing-test identities were found. Annotation messages alone never make it strong. `Process completed with exit code N.` and `The operation was canceled.` are emitted by every failed step and are never an identity.
 * Messages are masked: 40-hex SHAs, `/home/runner/...` paths, ISO timestamps and digits.
 * A completed `failure` run with zero jobs counts as a start failure, as does `startup_failure`
   (standards PRR-1). Its contexts become `Infra StartupFailure` when the producer workflow is known
