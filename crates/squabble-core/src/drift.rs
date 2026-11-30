@@ -1,0 +1,555 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>
+//! Caller drift: compare a repository's workflow callers with the layer-3
+//! templates (CI programme W49, work package S9, design section 2, layer 5).
+//!
+//! Pure: it takes file contents and returns findings. It reads no file, makes
+//! no call and writes nothing; the CLI gathers the inputs and the caller of this
+//! module decides what to do with a finding. It never proposes or applies a fix.
+//!
+//! # How a caller is compared
+//!
+//! A template names its reusable workflow in a `uses: <owner/repo>/<path>@__PLACEHOLDER__`
+//! line. A repository workflow *is that caller* when it has a `uses:` line for
+//! the same `<owner/repo>/<path>`. The template is rendered by putting the
+//! caller's own pin (and, for the umbrella caller, the tag in its trailing
+//! comment) where the placeholders are, and the bytes are compared:
+//!
+//! * equal: clean;
+//! * different, and the pin is the latest known pin: the caller was **edited**
+//!   (the template at that pin *is* the latest template);
+//! * different, and the pin is older: the bytes differ from the *latest*
+//!   template, but whether the caller was edited or the template changed since
+//!   its pin cannot be told here (the template at the old pin is not
+//!   available), so the finding says [`Certainty::UnknownCause`] and does not guess.
+//!
+//! # What is and is not checked
+//!
+//! Four drift kinds (S9 done-criteria): edited caller, stale pin, leftover
+//! guard caller, missing lock entry; plus a pin that is not a full SHA, since
+//! it cannot be rendered or compared to a release. What a lock record *contains*
+//! is not judged (that is the lock gate's job); only whether a record exists.
+//! Anything it could not check is listed in [`Report::not_checked`], never
+//! silently passed.
+
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+/// Placeholder for the suite pin in every gate caller template.
+pub const SUITE_SHA: &str = "__CICD_SUITE_SHA__";
+/// Placeholders in the umbrella (`proven.yml`) caller template.
+pub const PROVEN_SHA: &str = "__PROVEN_SHA__";
+pub const PROVEN_TAG: &str = "__PROVEN_TAG__";
+
+/// A file with its repository-relative path.
+#[derive(Debug, Clone)]
+pub struct File {
+    pub path: String,
+    pub text: String,
+}
+
+/// Everything the comparison needs, already read.
+#[derive(Debug, Clone)]
+pub struct Inputs<'a> {
+    /// The repository's `.github/workflows/*.yml|yaml` files.
+    pub workflows: &'a [File],
+    /// Templates, by file name (`ci-gate-caller.yml`).
+    pub templates: &'a [File],
+    /// `.github/workflows/actions.lock`, if the repository carries one.
+    pub lock: Option<&'a str>,
+    /// Newest known suite pin (the SHA the templates were taken at).
+    pub latest_suite_sha: Option<&'a str>,
+    /// Newest known umbrella (`proven.yml`) release pin.
+    pub latest_proven_sha: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Certainty {
+    /// The pin is the latest, so the template compared against is the right one.
+    Certain,
+    /// The pin is older; an edit and a template change since the pin look the same.
+    UnknownCause,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind")]
+pub enum Finding {
+    /// The caller's bytes differ from its template rendered with its own pin.
+    EditedCaller {
+        file: String,
+        template: String,
+        certainty: Certainty,
+        /// 1-based first differing line, so a reviewer can start there.
+        first_diff_line: usize,
+    },
+    /// Rendering is impossible and drift cannot be judged: the pin is a branch,
+    /// a tag or a short SHA, not a full 40-hex SHA.
+    NotFullShaPin {
+        file: String,
+        template: String,
+        pin: String,
+    },
+    /// The caller's pin is behind the latest known pin.
+    StalePin {
+        file: String,
+        template: String,
+        pinned: String,
+        latest: String,
+    },
+    /// A retired tamper-guard caller is still present.
+    LeftoverGuardCaller { file: String, reason: String },
+    /// The repository carries an `actions.lock` but it has no record for this workflow.
+    MissingLockEntry { file: String },
+}
+
+/// What was found for one caller, whether or not it drifted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CallerStatus {
+    pub file: String,
+    pub template: String,
+    pub pin: Option<String>,
+    pub clean: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub callers: Vec<CallerStatus>,
+    pub findings: Vec<Finding>,
+    /// Checks that could not run, with the reason. Never read this as "passed".
+    pub not_checked: Vec<String>,
+}
+
+impl Report {
+    pub fn drifted(&self) -> bool {
+        !self.findings.is_empty()
+    }
+}
+
+/// One `uses: owner/repo/path@ref # comment` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Use {
+    target: String,
+    reference: String,
+    comment: Option<String>,
+}
+
+fn parse_use(line: &str) -> Option<Use> {
+    let rest = line
+        .trim_start()
+        .trim_start_matches("- ")
+        .trim_start()
+        .strip_prefix("uses:")?;
+    let rest = rest.trim();
+    let (spec, comment) = match rest.split_once(" #") {
+        Some((s, c)) => (s.trim(), Some(c.trim().to_string())),
+        None => (rest, None),
+    };
+    let (target, reference) = spec.split_once('@')?;
+    Some(Use {
+        target: target.trim().trim_matches(['"', '\'']).to_string(),
+        reference: reference.trim().trim_matches(['"', '\'']).to_string(),
+        comment,
+    })
+}
+
+fn uses_of(text: &str) -> Vec<Use> {
+    text.lines().filter_map(parse_use).collect()
+}
+
+fn is_full_sha(s: &str) -> bool {
+    s.len() == 40
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A template that is a caller: its `uses:` lines carry a placeholder pin.
+fn caller_target(template: &str) -> Option<String> {
+    uses_of(template)
+        .into_iter()
+        .find(|u| u.reference.starts_with("__"))
+        .map(|u| u.target)
+}
+
+fn first_diff_line(a: &str, b: &str) -> usize {
+    let (mut la, mut lb) = (a.lines(), b.lines());
+    let mut n: usize = 0;
+    loop {
+        n += 1;
+        match (la.next(), lb.next()) {
+            (Some(x), Some(y)) if x == y => continue,
+            // Same lines throughout but different bytes (e.g. a trailing newline):
+            // point at the last line.
+            (None, None) => return n - 1,
+            _ => return n,
+        }
+    }
+}
+
+/// Render `template` with the caller's own pin and tag.
+fn render(template: &str, pin: &str, tag: &str) -> String {
+    template
+        .replace(SUITE_SHA, pin)
+        .replace(PROVEN_SHA, pin)
+        .replace(PROVEN_TAG, tag)
+}
+
+/// The workflow file name of a repository path (`.github/workflows/x.yml` -> `x.yml`).
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Does `.github/workflows/actions.lock` hold a record for `path`?
+///
+/// The lock maps each workflow path (quoted, under `workflows:`) to its pins.
+/// Only the key's presence is read here, not what it lists.
+pub fn lock_has_record(lock: &str, path: &str) -> bool {
+    lock.lines().any(|l| {
+        let t = l.trim();
+        // A record key is a quoted (or bare) path followed by `:`.
+        let key = match t.chars().next() {
+            Some(q @ ('\'' | '"')) => t[1..]
+                .split_once(q)
+                .and_then(|(k, rest)| rest.starts_with(':').then_some(k)),
+            _ => t.split_once(':').map(|(k, _)| k),
+        };
+        key == Some(path)
+    })
+}
+
+/// Compare a repository's workflows with the templates.
+pub fn analyse(inp: &Inputs) -> Report {
+    let mut callers = Vec::new();
+    let mut findings = Vec::new();
+    let mut not_checked = Vec::new();
+
+    let caller_templates: Vec<(&File, String)> = inp
+        .templates
+        .iter()
+        .filter_map(|t| caller_target(&t.text).map(|target| (t, target)))
+        .collect();
+
+    for wf in inp.workflows {
+        let uses = uses_of(&wf.text);
+
+        // Retired guard caller: by file name, or by calling a tamper-guard reusable.
+        let guard_by_name = file_name(&wf.path).contains("tamper-guard");
+        let guard_by_use = uses.iter().any(|u| u.target.contains("tamper-guard"));
+        if guard_by_name || guard_by_use {
+            let trigger = if wf.text.contains("pull_request_target") {
+                "; it triggers on pull_request_target"
+            } else {
+                ""
+            };
+            findings.push(Finding::LeftoverGuardCaller {
+                file: wf.path.clone(),
+                reason: format!("retired tamper-guard caller still present{trigger}"),
+            });
+        }
+
+        // Which template, if any, is this workflow a caller of?
+        for (tpl, target) in &caller_templates {
+            let mine: Vec<&Use> = uses.iter().filter(|u| &u.target == target).collect();
+            let Some(first) = mine.first() else { continue };
+            let pin = first.reference.clone();
+            let tag = first.comment.clone().unwrap_or_default();
+            let mixed = mine.iter().any(|u| u.reference != pin);
+
+            if tpl.text.contains(PROVEN_TAG) {
+                let msg = format!(
+                    "tag comment of {}: taken from the caller itself, not checked against its SHA",
+                    wf.path
+                );
+                if !not_checked.contains(&msg) {
+                    not_checked.push(msg);
+                }
+            }
+
+            let latest = if tpl.text.contains(PROVEN_SHA) {
+                inp.latest_proven_sha
+            } else {
+                inp.latest_suite_sha
+            };
+            let at_latest = latest.is_some_and(|l| l == pin);
+            let mut clean = true;
+
+            if !is_full_sha(&pin) {
+                clean = false;
+                findings.push(Finding::NotFullShaPin {
+                    file: wf.path.clone(),
+                    template: tpl.path.clone(),
+                    pin: pin.clone(),
+                });
+            }
+
+            // The comment tag is only a placeholder for the umbrella template.
+            let rendered = render(&tpl.text, &pin, &tag);
+            if rendered != wf.text || mixed {
+                clean = false;
+                findings.push(Finding::EditedCaller {
+                    file: wf.path.clone(),
+                    template: tpl.path.clone(),
+                    certainty: if at_latest && !mixed {
+                        Certainty::Certain
+                    } else {
+                        Certainty::UnknownCause
+                    },
+                    first_diff_line: first_diff_line(&rendered, &wf.text),
+                });
+            }
+
+            match latest {
+                Some(l) if is_full_sha(&pin) && l != pin => {
+                    clean = false;
+                    findings.push(Finding::StalePin {
+                        file: wf.path.clone(),
+                        template: tpl.path.clone(),
+                        pinned: pin.clone(),
+                        latest: l.to_string(),
+                    });
+                }
+                None => {
+                    let which = if tpl.text.contains(PROVEN_SHA) {
+                        "latest umbrella (proven.yml) pin"
+                    } else {
+                        "latest suite pin"
+                    };
+                    let msg = format!("stale-pin check for {}: no {which} given", wf.path);
+                    if !not_checked.contains(&msg) {
+                        not_checked.push(msg);
+                    }
+                }
+                _ => {}
+            }
+
+            callers.push(CallerStatus {
+                file: wf.path.clone(),
+                template: tpl.path.clone(),
+                pin: Some(pin),
+                clean,
+            });
+        }
+    }
+
+    // Exact-copy templates (no pin placeholder): compared when a workflow of the same name exists.
+    let caller_names: BTreeSet<&str> = caller_templates
+        .iter()
+        .map(|(t, _)| t.path.as_str())
+        .collect();
+    for tpl in inp
+        .templates
+        .iter()
+        .filter(|t| !caller_names.contains(t.path.as_str()))
+    {
+        if let Some(wf) = inp
+            .workflows
+            .iter()
+            .find(|w| file_name(&w.path) == file_name(&tpl.path))
+        {
+            let same = wf.text == tpl.text;
+            if !same {
+                findings.push(Finding::EditedCaller {
+                    file: wf.path.clone(),
+                    template: tpl.path.clone(),
+                    certainty: Certainty::UnknownCause,
+                    first_diff_line: first_diff_line(&tpl.text, &wf.text),
+                });
+            }
+            callers.push(CallerStatus {
+                file: wf.path.clone(),
+                template: tpl.path.clone(),
+                pin: None,
+                clean: same,
+            });
+        }
+    }
+
+    // Lock records: only meaningful if the repository carries a lock.
+    match inp.lock {
+        Some(lock) => {
+            for wf in inp.workflows {
+                if !lock_has_record(lock, &wf.path) {
+                    findings.push(Finding::MissingLockEntry {
+                        file: wf.path.clone(),
+                    });
+                }
+            }
+            not_checked.push(
+                "lock record contents: only presence of a record per workflow is checked".into(),
+            );
+        }
+        None => not_checked
+            .push("lock records: repository has no .github/workflows/actions.lock".into()),
+    }
+
+    callers.sort_by(|a, b| a.file.cmp(&b.file));
+    findings.sort_by_key(|f| format!("{f:?}"));
+    Report {
+        callers,
+        findings,
+        not_checked,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const TPL: &str = "# header\nname: Gate\njobs:\n  gate:\n    uses: o/r/.github/workflows/gate.yml@__CICD_SUITE_SHA__ # cicd-suite main\n";
+
+    fn f(path: &str, text: &str) -> File {
+        File {
+            path: path.into(),
+            text: text.into(),
+        }
+    }
+
+    fn run(wf: &str, latest: Option<&str>, lock: Option<&str>) -> Report {
+        let wfs = [f(".github/workflows/gate.yml", wf)];
+        let tpls = [f("gate-caller.yml", TPL)];
+        analyse(&Inputs {
+            workflows: &wfs,
+            templates: &tpls,
+            lock,
+            latest_suite_sha: latest,
+            latest_proven_sha: None,
+        })
+    }
+
+    #[test]
+    fn a_caller_equal_to_its_rendered_template_at_the_latest_pin_is_clean() {
+        let r = run(&TPL.replace(SUITE_SHA, SHA_A), Some(SHA_A), None);
+        assert!(!r.drifted(), "{:?}", r.findings);
+        assert!(r.callers[0].clean);
+    }
+
+    #[test]
+    fn an_edit_at_the_latest_pin_is_certain() {
+        let edited = TPL
+            .replace(SUITE_SHA, SHA_A)
+            .replace("name: Gate", "name: Gate2");
+        let r = run(&edited, Some(SHA_A), None);
+        assert_eq!(
+            r.findings,
+            vec![Finding::EditedCaller {
+                file: ".github/workflows/gate.yml".into(),
+                template: "gate-caller.yml".into(),
+                certainty: Certainty::Certain,
+                first_diff_line: 2
+            }]
+        );
+    }
+
+    #[test]
+    fn an_old_pin_with_identical_bytes_is_only_stale() {
+        let r = run(&TPL.replace(SUITE_SHA, SHA_B), Some(SHA_A), None);
+        assert_eq!(r.findings.len(), 1);
+        assert!(
+            matches!(&r.findings[0], Finding::StalePin { pinned, latest, .. } if pinned == SHA_B && latest == SHA_A)
+        );
+    }
+
+    #[test]
+    fn an_old_pin_with_different_bytes_is_stale_and_edited_of_unknown_cause() {
+        let r = run(
+            &TPL.replace(SUITE_SHA, SHA_B)
+                .replace("name: Gate", "name: X"),
+            Some(SHA_A),
+            None,
+        );
+        assert!(r
+            .findings
+            .iter()
+            .any(|x| matches!(x, Finding::StalePin { .. })));
+        assert!(r.findings.iter().any(|x| matches!(
+            x,
+            Finding::EditedCaller {
+                certainty: Certainty::UnknownCause,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn a_branch_pin_is_flagged_and_still_compared() {
+        let r = run(&TPL.replace(SUITE_SHA, "main"), Some(SHA_A), None);
+        assert!(r
+            .findings
+            .iter()
+            .any(|x| matches!(x, Finding::NotFullShaPin { pin, .. } if pin == "main")));
+        assert!(
+            !r.findings
+                .iter()
+                .any(|x| matches!(x, Finding::EditedCaller { .. })),
+            "unedited bytes must not read as edited"
+        );
+    }
+
+    #[test]
+    fn two_uses_lines_with_different_pins_are_an_edit() {
+        let two = format!(
+            "{}    uses: o/r/.github/workflows/gate.yml@{SHA_B} # cicd-suite main\n",
+            TPL.replace(SUITE_SHA, SHA_A)
+        );
+        let r = run(&two, Some(SHA_A), None);
+        assert!(r.findings.iter().any(|x| matches!(
+            x,
+            Finding::EditedCaller {
+                certainty: Certainty::UnknownCause,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn without_a_latest_pin_staleness_is_not_checked_and_says_so() {
+        let r = run(&TPL.replace(SUITE_SHA, SHA_A), None, None);
+        assert!(!r.drifted());
+        assert!(
+            r.not_checked.iter().any(|m| m.contains("stale-pin check")),
+            "{:?}",
+            r.not_checked
+        );
+    }
+
+    #[test]
+    fn a_lock_without_a_record_for_the_workflow_is_a_finding() {
+        let lock = "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/other.yml': []\n";
+        let r = run(&TPL.replace(SUITE_SHA, SHA_A), Some(SHA_A), Some(lock));
+        assert_eq!(
+            r.findings,
+            vec![Finding::MissingLockEntry {
+                file: ".github/workflows/gate.yml".into()
+            }]
+        );
+        let lock = "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/gate.yml': []\n";
+        assert!(!run(&TPL.replace(SUITE_SHA, SHA_A), Some(SHA_A), Some(lock)).drifted());
+    }
+
+    #[test]
+    fn a_tamper_guard_caller_is_a_leftover_by_name_or_by_use() {
+        let guard = "on:\n  pull_request_target:\njobs:\n  g:\n    uses: o/r/.github/workflows/ci-gate-tamper-guard.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n";
+        let wfs = [
+            f(".github/workflows/ci-gate-tamper-guard-caller.yml", guard),
+            f(".github/workflows/x.yml", guard),
+        ];
+        let r = analyse(&Inputs {
+            workflows: &wfs,
+            templates: &[],
+            lock: None,
+            latest_suite_sha: None,
+            latest_proven_sha: None,
+        });
+        let guards: Vec<_> = r.findings.iter().filter(|x| matches!(x, Finding::LeftoverGuardCaller { reason, .. } if reason.contains("pull_request_target"))).collect();
+        assert_eq!(guards.len(), 2);
+    }
+
+    #[test]
+    fn the_lock_reader_matches_a_whole_path_only() {
+        let lock = "workflows:\n    '.github/workflows/gate.yml.bak':\n        - 'a/b@c'\n";
+        assert!(!lock_has_record(lock, ".github/workflows/gate.yml"));
+        assert!(lock_has_record(lock, ".github/workflows/gate.yml.bak"));
+    }
+}
