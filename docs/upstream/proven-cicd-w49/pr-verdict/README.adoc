@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= PR verdict: evidence and fixtures
+
+Part of the CI programme W49 (`docs/design/CI-PROGRAMME-2026-W49.adoc`, draft PR #189). This directory
+holds the *spec side* of the gate-verdict type: the evidence record the verdict function reads, and
+(S2) the golden fixture corpus the single implementation in cicd-squabbler is tested against.
+
+[cols="2,4",options="header"]
+|===
+|File |Purpose
+|`evidence.schema.json` |JSON Schema (2020-12) of one replayable evidence record, `proven/pr-evidence/v1`. Facts only: no verdict, no log text.
+|`../../../scripts/pr-evidence.sh` |Read-only extractor: `bash scripts/pr-evidence.sh OWNER/REPO PR [--producers FILE] [--profile FILE]`. Exit 0 record on stdout; 3 evidence unreadable (nothing on stdout); 2 usage.
+|`../../../scripts/json-schema-lite.jq` |Validator for the schema subset used here (no Python, no new dependency).
+|`../../../tests/pr-evidence.sh` |Fake-`gh` controls: startup_failure, zero-job run, billing, 304, pagination, null mergeable, fail-closed, read-only, validator negatives.
+|===
+
+== Decisions the extractor makes (so the verdict function does not have to guess)
+
+* `Absent` = no check run or status of that name exists on that SHA. On the head the verdict treats
+  it as `NotRun`; on the base it means "no completed observation" (`NeverOnBase`).
+* A failure signature is `strong` only if it holds a failing-test identity or a non-boilerplate
+  failure annotation. `Process completed with exit code N.` and `The operation was canceled.` are
+  emitted by every failed step and are never an identity (otherwise any two red checks would "match").
+* Messages are masked: 40-hex SHAs, `/home/runner/...` paths, ISO timestamps and digits.
+* A completed `failure` run with zero jobs counts as a start failure, as does `startup_failure`
+  (standards PRR-1). Its contexts become `Infra StartupFailure` when the producer workflow is known
+  (from `--producers`, or from the profile entry's workflow).
+* `Pending` older than `timeout_minutes` is recorded as `Infra Timeout`.
+* Review-thread resolution is only readable through GraphQL. Where GraphQL is refused (cloud agent
+  sessions) `review_threads` is `null` with the reason in `review_threads_error`; a count is never invented.
