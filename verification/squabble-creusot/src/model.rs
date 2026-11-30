@@ -62,6 +62,57 @@ pub fn requires_admission(covered: bool, github_owned: bool) -> bool {
     !admits(covered, github_owned)
 }
 
+// ---- PR verdict (S4; design 3.6 properties 3 and 5) -----------------------
+
+/// A check is *introduced* by the PR (design 3.3 step 3): it fails on the head,
+/// is not `cured` on the base, and either passes on the base tip or fails there
+/// with a signature the head does not inherit. `tip_pass` and `tip_fail` are
+/// both false when the base has no completed observation (NeverOnBase), which
+/// is CI-BROKEN, never the author's.
+pub fn introduced(
+    head_fail: bool,
+    cured: bool,
+    tip_pass: bool,
+    tip_fail: bool,
+    inherits: bool,
+) -> bool {
+    head_fail && !cured && (tip_pass || (tip_fail && !inherits))
+}
+
+/// `cured`: the head carries a failure the base has since fixed (red at the
+/// merge base with an inheriting signature, green at the base tip).
+pub fn cured(head_fail: bool, mb_fail_inherits: bool, tip_pass: bool) -> bool {
+    head_fail && mb_fail_inherits && tip_pass
+}
+
+/// Property 3, per check: a failure the base already carries (inherited at the
+/// tip, or cured) never makes that check the author's. The verdict-level
+/// statement needs the carve-out in `pr_broken_by_infra` below: a start failure
+/// the PR itself caused is PR-BROKEN without any `Fail` observation.
+pub fn no_blame_for_the_base(
+    head_fail: bool,
+    cured: bool,
+    tip_pass: bool,
+    tip_fail: bool,
+    inherits: bool,
+) -> bool {
+    introduced(head_fail, cured, tip_pass, tip_fail, inherits)
+}
+
+/// Infra kind codes, in design order. Only `STARTUP_FAILURE` can ever be the
+/// author's, and only under the 3.5 ruling.
+pub const STARTUP_FAILURE: u8 = 0;
+pub const BILLING: u8 = 1;
+pub const RUNNER_UNAVAILABLE: u8 = 2;
+pub const RATE_LIMITED: u8 = 3;
+pub const TIMEOUT: u8 = 4;
+
+/// Property 5: an infra observation yields PR-BROKEN only for a start failure
+/// on a workflow the PR's diff touches that still starts on the base tip.
+pub fn pr_broken_by_infra(kind: u8, edits_workflow: bool, starts_on_base: bool) -> bool {
+    kind == STARTUP_FAILURE && edits_workflow && starts_on_base
+}
+
 /// Repointing a coordinate carries the pin **verbatim**: a SHA stays that SHA,
 /// a tag stays that tag. Repointing is not re-pinning.
 pub fn repointed_pin(pin: &str) -> &str {
@@ -214,7 +265,11 @@ mod tests {
                 RequiredCheck::new("a", CheckRun::Passed),
                 RequiredCheck::new("b", CheckRun::Missing).with_cause(cause),
             ]);
-            assert_ne!(g.evaluate(), GateState::Green, "{cause:?} must not be green");
+            assert_ne!(
+                g.evaluate(),
+                GateState::Green,
+                "{cause:?} must not be green"
+            );
             // ...and the model says the same thing about the same shape.
             assert!(!accepted(1, 0, 2), "{cause:?}");
         }
@@ -227,6 +282,7 @@ mod tests {
         let allow = AllowList {
             patterns: vec!["owner/repo@*".into(), "wide/*".into(), "actions/*".into()],
             github_owned_allowed: true,
+            verified_allowed: false,
         };
         for coord in [
             "owner/repo",
@@ -269,6 +325,7 @@ mod tests {
             Some(&AllowList {
                 patterns: Vec::new(),
                 github_owned_allowed: true,
+                verified_allowed: false,
             }),
         );
         let unknown = ZeroJobAttribution {
@@ -310,6 +367,165 @@ mod tests {
         );
         // A tag pin is carried just as literally.
         let tag = Coordinate::parse("old/stds/.github/workflows/gov.yml@v2").unwrap();
-        assert_eq!(tag.rewritten("new/stds"), "new/stds/.github/workflows/gov.yml@v2");
+        assert_eq!(
+            tag.rewritten("new/stds"),
+            "new/stds/.github/workflows/gov.yml@v2"
+        );
+    }
+}
+
+/// Mirror tests for the PR-verdict model: every combination of the per-check
+/// facts is built into a real evidence record and run through
+/// `squabble_core::verdict::derive`; the model must agree. This is what makes
+/// the contracts in `crate::contracts` a statement about the real function and
+/// not about a toy.
+#[cfg(test)]
+mod verdict_mirror {
+    use super::*;
+    use serde_json::{json, Value};
+    use squabble_core::verdict::{derive, Derived, Evidence, Verdict};
+    use std::path::PathBuf;
+
+    fn fixture(name: &str) -> Value {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/upstream/proven-cicd-w49/pr-verdict/fixtures")
+            .join(format!("{name}.json"));
+        serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()["evidence"]
+            .clone()
+    }
+
+    fn pass() -> Value {
+        json!({"state":"Pass","source":"check_run","conclusions":["success"]})
+    }
+
+    fn fail(tests: &[&str]) -> Value {
+        json!({"state":"Fail","source":"check_run","check_run_id":1,
+               "signature":{"strength":"strong","steps":["cargo test"],"messages":[],"tests":tests}})
+    }
+
+    /// Does the real function put `test` in PR-BROKEN's `introduced` list?
+    fn real_blames(ev: &Value) -> bool {
+        let ev: Evidence = serde_json::from_value(ev.clone()).unwrap();
+        match derive(&ev) {
+            Derived::Settled(Verdict::PrBroken { introduced, .. }) => {
+                introduced.iter().any(|c| c == "test")
+            }
+            _ => false,
+        }
+    }
+
+    /// head in {pass, fail[t1]}; tip in {pass, fail[t1] (inherits), fail[t2]
+    /// (does not), no observation}; merge base in {pass, fail[t1] (same),
+    /// fail[t2] (other)}. Every combination, against the model.
+    #[test]
+    fn introduced_and_cured_match_the_real_derivation() {
+        let heads = [None, Some(vec!["t1"])];
+        let tips: [Option<Vec<&str>>; 4] = [None, Some(vec![]), Some(vec!["t1"]), Some(vec!["t2"])];
+        // tip: None = no observation, Some([]) = Pass, Some(ids) = Fail(ids)
+        let mbs: [Option<Vec<&str>>; 3] = [Some(vec![]), Some(vec!["t1"]), Some(vec!["t2"])];
+        let mut n = 0;
+        for head in &heads {
+            for tip in &tips {
+                for mb in &mbs {
+                    let mut ev = fixture("pr-broken-new-failure");
+                    let obs = |ids: &Option<Vec<&str>>| match ids {
+                        None => json!({"state":"Absent"}),
+                        Some(v) if v.is_empty() => pass(),
+                        Some(v) => fail(v),
+                    };
+                    ev["obs"]["head"]["test"] = match head {
+                        None => pass(),
+                        Some(v) => fail(v),
+                    };
+                    ev["obs"]["base_tip"]["test"] = obs(tip);
+                    ev["obs"]["merge_base"]["test"] = obs(&mb.clone());
+                    ev["obs"]["base_nearest"]["test"] = match tip {
+                        None => Value::Null,
+                        Some(_) => json!({"sha": "b".repeat(40), "obs": obs(tip)}),
+                    };
+
+                    let head_fail = head.is_some();
+                    let tip_pass = matches!(tip, Some(v) if v.is_empty());
+                    let tip_fail = matches!(tip, Some(v) if !v.is_empty());
+                    let inherits = matches!(tip, Some(v) if v == &vec!["t1"]);
+                    let mb_inherits = matches!(mb, Some(v) if v == &vec!["t1"]);
+                    let cured_m = cured(head_fail, mb_inherits, tip_pass);
+                    let model = introduced(head_fail, cured_m, tip_pass, tip_fail, inherits);
+                    assert_eq!(
+                        model,
+                        real_blames(&ev),
+                        "model vs derive: head={head:?} tip={tip:?} mb={mb:?}"
+                    );
+                    if head_fail && (cured_m || (tip_fail && inherits)) {
+                        assert!(!no_blame_for_the_base(
+                            head_fail, cured_m, tip_pass, tip_fail, inherits
+                        ));
+                        assert!(
+                            !real_blames(&ev),
+                            "property 3 violated by the real derivation: {tip:?} {mb:?}"
+                        );
+                    }
+                    n += 1;
+                }
+            }
+        }
+        assert_eq!(n, 24);
+    }
+
+    /// Property 5: for each infra kind, whether the PR edits the producing
+    /// workflow and whether that workflow starts on the base tip.
+    #[test]
+    fn infra_blame_matches_the_real_derivation() {
+        let kinds = [
+            "StartupFailure",
+            "Billing",
+            "RunnerUnavailable",
+            "RateLimited",
+            "Timeout",
+        ];
+        for (code, kind) in kinds.iter().enumerate() {
+            for edits in [false, true] {
+                for starts in [false, true] {
+                    let mut ev = fixture("pr-broken-workflow-cannot-start");
+                    ev["obs"]["head"]["test"] = json!({"state":"Infra","infra_kind":kind});
+                    if !edits {
+                        ev["pull"]["files"] =
+                            json!([{"filename":"src/lib.rs","status":"modified"}]);
+                    }
+                    ev["workflow_runs"]["base_tip"][0]["startup_failure"] = json!(!starts);
+                    let model = pr_broken_by_infra(code as u8, edits, starts);
+                    assert_eq!(
+                        model,
+                        real_blames(&ev),
+                        "kind={kind} edits={edits} starts={starts}"
+                    );
+                    if code as u8 != STARTUP_FAILURE {
+                        assert!(!real_blames(&ev), "{kind} must never be PR-BROKEN");
+                    }
+                }
+            }
+        }
+        let _ = (BILLING, RUNNER_UNAVAILABLE, RATE_LIMITED, TIMEOUT);
+    }
+
+    /// Property 4 (replayable): the derivation is a function of the record
+    /// alone. Two reads of the same bytes give the same verdict, byte for byte.
+    #[test]
+    fn replaying_a_serialised_record_gives_the_same_verdict() {
+        for name in [
+            "ci-broken-inherited",
+            "pr-broken-new-failure",
+            "ready-clean",
+            "unsettled-pending-within-deadline",
+        ] {
+            let ev = fixture(name);
+            let a: Evidence = serde_json::from_str(&ev.to_string()).unwrap();
+            let b: Evidence = serde_json::from_str(&ev.to_string()).unwrap();
+            assert_eq!(
+                serde_json::to_string(&derive(&a)).unwrap(),
+                serde_json::to_string(&derive(&b)).unwrap(),
+                "{name}"
+            );
+        }
     }
 }
