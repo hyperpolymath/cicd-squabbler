@@ -94,7 +94,11 @@ fn yaml_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
         .map_err(|e| format!("cannot list {}: {e}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
-            p.is_file() && matches!(p.extension().and_then(|x| x.to_str()), Some("yml" | "yaml"))
+            p.is_file()
+                && matches!(
+                    p.extension().and_then(std::ffi::OsStr::to_str),
+                    Some("yml" | "yaml")
+                )
         })
         .collect();
     v.sort();
@@ -111,7 +115,7 @@ fn vendor_source_sha(templates: &Path) -> Option<String> {
     let sha: String = rest
         .trim()
         .chars()
-        .take_while(|c| c.is_ascii_hexdigit())
+        .take_while(char::is_ascii_hexdigit)
         .collect();
     (sha.len() == 40).then_some(sha)
 }
@@ -152,7 +156,7 @@ fn gather_and_report(a: &Args) -> Result<ExitCode, String> {
         if text.lines().any(|l| l.starts_with("on:")) {
             let name = p
                 .file_name()
-                .and_then(|n| n.to_str())
+                .and_then(std::ffi::OsStr::to_str)
                 .unwrap_or_default()
                 .to_string();
             templates.push(File { path: name, text });
@@ -166,7 +170,10 @@ fn gather_and_report(a: &Args) -> Result<ExitCode, String> {
     let mut workflows = Vec::new();
     if wf_dir.is_dir() {
         for p in yaml_files(&wf_dir)? {
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let name = p
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .unwrap_or_default();
             workflows.push(File {
                 path: format!(".github/workflows/{name}"),
                 text: read(&p)?,
