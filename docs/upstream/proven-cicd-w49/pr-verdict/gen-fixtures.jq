@@ -15,9 +15,12 @@
 def H: "a" * 40; def T: "b" * 40; def M: "c" * 40; def B1: "d" * 40; def TH: "1" * 40; def TT: "2" * 40;
 def passed: {state: "Pass", source: "check_run", conclusions: ["success"]};
 def notrun: {state: "NotRun", source: "check_run", conclusions: ["skipped"]};
-def sig($s; $tests; $steps): {strength: $s, steps: $steps, messages: [], tests: $tests};
-def strong($t): sig("strong"; [$t]; ["cargo test"]);
-def weak: sig("weak"; []; ["cargo test"]);
+# design 3.2 (7208a2e): strong only when COMPLETE: failed_count n > 0 and exactly n distinct identities.
+def complete($tests): {failed_count: ($tests | length), strength: "strong", steps: ["cargo test"], messages: [], tests: $tests};
+def strong($t): complete([$t]);
+def weak: {failed_count: null, strength: "weak", steps: ["cargo test"], messages: [], tests: []};
+def partial($n; $tests): {failed_count: $n, strength: "weak", steps: ["cargo test"], messages: [], tests: $tests};
+def generic_only: {failed_count: null, strength: "weak", steps: ["cargo test"], messages: ["tests failed"], tests: []};
 def failed($sg): {state: "Fail", source: "check_run", check_run_id: 1, signature: $sg};
 def infra($k): {state: "Infra", infra_kind: $k};
 def req($c): {context: $c, sources: ["ruleset"], ruleset_id: 1, integration_id: 15368, profile_workflow: null, producer: null};
@@ -33,7 +36,7 @@ def base: {
          mergeable: true, mergeable_state: "clean", changes_requested: false, approvals: 1, reviewers: [],
          required_approvals: 1, requires_thread_resolution: true,
          review_threads: {total: 0, unresolved: 0, truncated: false}, review_threads_error: null,
-         files: [{filename: "src/lib.rs", status: "modified"}], touches_gate_files: []},
+         files: [{filename: "src/lib.rs", status: "modified"}], touches_gate_files: [], owner_acts: []},
   superseded_inputs: {head_is_ancestor_of_tip: false, tree_equals_base: false,
                       newer_duplicate_prs: [], newer_same_head_sha_prs: [], newer_bump_prs: []},
   required: [req("build"), req("test")],
@@ -151,7 +154,29 @@ fx("monotone-introduced-failure-fixed"; ["arm:READY", "prop:7"];
 fx("ci-broken-inherited"; ["arm:CI-BROKEN", "cause:Inherited", "step:4", "prop:3"];
    "Same strong signature red on head and base tip: not the author's fault.";
    with_test(failed(strong("t1")); failed(strong("t1")); failed(strong("t1"))); {verdict: "CI-BROKEN", cause: "Inherited", checks: ["test"]}),
-fx("ci-broken-cured-on-base"; ["arm:CI-BROKEN", "cause:CuredOnBase", "step:4", "prop:3"];
+fx("ci-broken-inherited-complete-subset"; ["arm:CI-BROKEN", "cause:Inherited", "step:4", "prop:3"];
+   "Both signatures are complete and the head's failing tests {a} are a subset of the base's {a,b}: every head failure is also on the base (7208a2e).";
+   with_test(failed(complete(["a"])); failed(complete(["a", "b"])); failed(complete(["a", "b"]))); {verdict: "CI-BROKEN", cause: "Inherited", checks: ["test"]}),
+fx("pr-broken-new-test-in-red-check"; ["arm:PR-BROKEN", "step:3", "prop:3"];
+   "Complete on both sides, but the head fails {a,b} and the base only {a}: b is a NEW failing test inside an already-red check.";
+   with_test(failed(complete(["a", "b"])); failed(complete(["a"])); failed(complete(["a"]))); {verdict: "PR-BROKEN", introduced: ["test"]}),
+fx("pr-broken-count-not-identities"; ["arm:PR-BROKEN", "step:3", "prop:3"];
+   "The head reports 2 failing tests but only one identity was found: the signature is incomplete (weak), so inheritance is never shown, even though the one named test is also on the base.";
+   with_test(failed(partial(2; ["a"])); failed(complete(["a"])); failed(complete(["a"]))); {verdict: "PR-BROKEN", introduced: ["test"]}),
+fx("pr-broken-generic-annotation-is-weak"; ["arm:PR-BROKEN", "step:3", "prop:3"];
+   "Both sides carry only a generic 'tests failed' annotation: annotations alone are never strong, so the base's identical text proves nothing.";
+   with_test(failed(generic_only); failed(generic_only); failed(generic_only)); {verdict: "PR-BROKEN", introduced: ["test"], note: "same step also red on base; weak signature"}),
+fx("ci-broken-first-clause-order"; ["arm:CI-BROKEN", "cause:Inherited", "cause:CuredOnBase", "step:4"];
+   "build is Inherited and test is CuredOnBase: the reported cause is the first matching clause in step-4 order (Inherited); `checks` lists every matching check (provisional S2-3).";
+   .obs.head.build = failed(strong("b1")) | .obs.base_tip.build = failed(strong("b1")) | .obs.merge_base.build = failed(strong("b1")) | .obs.base_nearest.build = nearest(failed(strong("b1")))
+   | with_test(failed(strong("t1")); passed; failed(strong("t1"))); {verdict: "CI-BROKEN", cause: "Inherited", checks: ["build", "test"]}),
+fx("needs-review-threads-unknown"; ["arm:NEEDS-REVIEW", "step:8"];
+   "Thread resolution is required but unreadable (GraphQL refused): never READY on absence (provisional S1-2).";
+   .pull.review_threads = null | .pull.review_threads_error = "graphql not available" | .pull.mergeable_state = "blocked"; {verdict: "NEEDS-REVIEW", blockers: ["threads-unknown"]}),
+fx("waiting-named-owner-act"; ["arm:WAITING-ON-OWNER", "step:7"];
+   "The steward recorded an owner-only act in pull.owner_acts (here a secret change named in the PR): everything else passes (provisional S2-1).";
+   .pull.owner_acts = ["secret-change"]; {verdict: "WAITING-ON-OWNER", act: ["secret-change"]}),
+fx("ci-broken-cured-on-base";["arm:CI-BROKEN", "cause:CuredOnBase", "step:4", "prop:3"];
    "Red at the merge base with s and on the head with s, green at the tip: update the branch.";
    with_test(failed(strong("t1")); passed; failed(strong("t1"))); {verdict: "CI-BROKEN", cause: "CuredOnBase", checks: ["test"], action: "update-branch"}),
 fx("ci-broken-phantom"; ["arm:CI-BROKEN", "cause:Phantom", "step:4"];
