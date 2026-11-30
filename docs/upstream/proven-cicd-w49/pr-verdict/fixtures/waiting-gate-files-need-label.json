@@ -58,7 +58,8 @@
       ],
       "touches_gate_files": [
         ".github/workflows/ci-gate.yml"
-      ]
+      ],
+      "owner_acts": []
     },
     "superseded_inputs": {
       "head_is_ancestor_of_tip": false,
