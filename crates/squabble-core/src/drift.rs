@@ -217,12 +217,180 @@ pub fn lock_has_record(lock: &str, path: &str) -> bool {
     })
 }
 
+/// Findings, caller statuses and unrun checks collected while analysing.
+#[derive(Default)]
+struct Acc {
+    callers: Vec<CallerStatus>,
+    findings: Vec<Finding>,
+    not_checked: Vec<String>,
+}
+
+impl Acc {
+    /// Record a check that could not run, once.
+    fn skip(&mut self, msg: String) {
+        if !self.not_checked.contains(&msg) {
+            self.not_checked.push(msg);
+        }
+    }
+}
+
+/// The template's newest-known pin: umbrella callers use the umbrella pin.
+fn latest_for<'a>(tpl: &File, inp: &Inputs<'a>) -> Option<&'a str> {
+    if tpl.text.contains(PROVEN_SHA) {
+        inp.latest_proven_sha
+    } else {
+        inp.latest_suite_sha
+    }
+}
+
+/// A retired tamper-guard caller, by file name or by calling a tamper-guard reusable.
+fn check_guard(wf: &File, uses: &[Use], acc: &mut Acc) {
+    let by_name = file_name(&wf.path).contains("tamper-guard");
+    let by_use = uses.iter().any(|u| u.target.contains("tamper-guard"));
+    if !(by_name || by_use) {
+        return;
+    }
+    let trigger = if wf.text.contains("pull_request_target") {
+        "; it triggers on pull_request_target"
+    } else {
+        ""
+    };
+    acc.findings.push(Finding::LeftoverGuardCaller {
+        file: wf.path.clone(),
+        reason: format!("retired tamper-guard caller still present{trigger}"),
+    });
+}
+
+/// Stale-pin finding, or a note that it could not be checked.
+fn check_stale(wf: &File, tpl: &File, pin: &str, latest: Option<&str>, acc: &mut Acc) -> bool {
+    match latest {
+        Some(l) if is_full_sha(pin) && l != pin => {
+            acc.findings.push(Finding::StalePin {
+                file: wf.path.clone(),
+                template: tpl.path.clone(),
+                pinned: pin.to_string(),
+                latest: l.to_string(),
+            });
+            false
+        }
+        None => {
+            let which = if tpl.text.contains(PROVEN_SHA) {
+                "latest umbrella (proven.yml) pin"
+            } else {
+                "latest suite pin"
+            };
+            acc.skip(format!("stale-pin check for {}: no {which} given", wf.path));
+            true
+        }
+        _ => true,
+    }
+}
+
+/// One workflow that calls the template's reusable: pin, edit and staleness.
+fn check_caller(wf: &File, tpl: &File, mine: &[&Use], inp: &Inputs, acc: &mut Acc) {
+    let first = mine[0];
+    let pin = first.reference.clone();
+    let tag = first.comment.clone().unwrap_or_default();
+    let mixed = mine.iter().any(|u| u.reference != pin);
+    let latest = latest_for(tpl, inp);
+    let at_latest = latest.is_some_and(|l| l == pin);
+    let mut clean = true;
+
+    if tpl.text.contains(PROVEN_TAG) {
+        acc.skip(format!(
+            "tag comment of {}: taken from the caller itself, not checked against its SHA",
+            wf.path
+        ));
+    }
+
+    if !is_full_sha(&pin) {
+        clean = false;
+        acc.findings.push(Finding::NotFullShaPin {
+            file: wf.path.clone(),
+            template: tpl.path.clone(),
+            pin: pin.clone(),
+        });
+    }
+
+    // The comment tag is only a placeholder for the umbrella template.
+    let rendered = render(&tpl.text, &pin, &tag);
+    if rendered != wf.text || mixed {
+        clean = false;
+        let certain = at_latest && !mixed;
+        acc.findings.push(Finding::EditedCaller {
+            file: wf.path.clone(),
+            template: tpl.path.clone(),
+            certainty: if certain {
+                Certainty::Certain
+            } else {
+                Certainty::UnknownCause
+            },
+            first_diff_line: first_diff_line(&rendered, &wf.text),
+        });
+    }
+
+    clean &= check_stale(wf, tpl, &pin, latest, acc);
+    acc.callers.push(CallerStatus {
+        file: wf.path.clone(),
+        template: tpl.path.clone(),
+        pin: Some(pin),
+        clean,
+    });
+}
+
+/// Templates with no pin placeholder: compared byte for byte with a workflow of the same name.
+fn check_exact_copies(inp: &Inputs, caller_names: &BTreeSet<&str>, acc: &mut Acc) {
+    for tpl in inp
+        .templates
+        .iter()
+        .filter(|t| !caller_names.contains(t.path.as_str()))
+    {
+        let Some(wf) = inp
+            .workflows
+            .iter()
+            .find(|w| file_name(&w.path) == file_name(&tpl.path))
+        else {
+            continue;
+        };
+        let same = wf.text == tpl.text;
+        if !same {
+            acc.findings.push(Finding::EditedCaller {
+                file: wf.path.clone(),
+                template: tpl.path.clone(),
+                certainty: Certainty::UnknownCause,
+                first_diff_line: first_diff_line(&tpl.text, &wf.text),
+            });
+        }
+        acc.callers.push(CallerStatus {
+            file: wf.path.clone(),
+            template: tpl.path.clone(),
+            pin: None,
+            clean: same,
+        });
+    }
+}
+
+/// Lock records: only meaningful if the repository carries a lock.
+fn check_lock(inp: &Inputs, acc: &mut Acc) {
+    let Some(lock) = inp.lock else {
+        acc.skip("lock records: repository has no .github/workflows/actions.lock".into());
+        return;
+    };
+    for wf in inp
+        .workflows
+        .iter()
+        .filter(|w| !lock_has_record(lock, &w.path))
+    {
+        acc.findings.push(Finding::MissingLockEntry {
+            file: wf.path.clone(),
+        });
+    }
+    acc.skip("lock record contents: only presence of a record per workflow is checked".into());
+}
+
 /// Compare a repository's workflows with the templates.
 pub fn analyse(inp: &Inputs) -> Report {
-    let mut callers = Vec::new();
-    let mut findings = Vec::new();
-    let mut not_checked = Vec::new();
-
+    let mut acc = Acc::default();
     let caller_templates: Vec<(&File, String)> = inp
         .templates
         .iter()
@@ -231,163 +399,28 @@ pub fn analyse(inp: &Inputs) -> Report {
 
     for wf in inp.workflows {
         let uses = uses_of(&wf.text);
-
-        // Retired guard caller: by file name, or by calling a tamper-guard reusable.
-        let guard_by_name = file_name(&wf.path).contains("tamper-guard");
-        let guard_by_use = uses.iter().any(|u| u.target.contains("tamper-guard"));
-        if guard_by_name || guard_by_use {
-            let trigger = if wf.text.contains("pull_request_target") {
-                "; it triggers on pull_request_target"
-            } else {
-                ""
-            };
-            findings.push(Finding::LeftoverGuardCaller {
-                file: wf.path.clone(),
-                reason: format!("retired tamper-guard caller still present{trigger}"),
-            });
-        }
-
-        // Which template, if any, is this workflow a caller of?
+        check_guard(wf, &uses, &mut acc);
         for (tpl, target) in &caller_templates {
             let mine: Vec<&Use> = uses.iter().filter(|u| &u.target == target).collect();
-            let Some(first) = mine.first() else { continue };
-            let pin = first.reference.clone();
-            let tag = first.comment.clone().unwrap_or_default();
-            let mixed = mine.iter().any(|u| u.reference != pin);
-
-            if tpl.text.contains(PROVEN_TAG) {
-                let msg = format!(
-                    "tag comment of {}: taken from the caller itself, not checked against its SHA",
-                    wf.path
-                );
-                if !not_checked.contains(&msg) {
-                    not_checked.push(msg);
-                }
+            if !mine.is_empty() {
+                check_caller(wf, tpl, &mine, inp, &mut acc);
             }
-
-            let latest = if tpl.text.contains(PROVEN_SHA) {
-                inp.latest_proven_sha
-            } else {
-                inp.latest_suite_sha
-            };
-            let at_latest = latest.is_some_and(|l| l == pin);
-            let mut clean = true;
-
-            if !is_full_sha(&pin) {
-                clean = false;
-                findings.push(Finding::NotFullShaPin {
-                    file: wf.path.clone(),
-                    template: tpl.path.clone(),
-                    pin: pin.clone(),
-                });
-            }
-
-            // The comment tag is only a placeholder for the umbrella template.
-            let rendered = render(&tpl.text, &pin, &tag);
-            if rendered != wf.text || mixed {
-                clean = false;
-                findings.push(Finding::EditedCaller {
-                    file: wf.path.clone(),
-                    template: tpl.path.clone(),
-                    certainty: if at_latest && !mixed {
-                        Certainty::Certain
-                    } else {
-                        Certainty::UnknownCause
-                    },
-                    first_diff_line: first_diff_line(&rendered, &wf.text),
-                });
-            }
-
-            match latest {
-                Some(l) if is_full_sha(&pin) && l != pin => {
-                    clean = false;
-                    findings.push(Finding::StalePin {
-                        file: wf.path.clone(),
-                        template: tpl.path.clone(),
-                        pinned: pin.clone(),
-                        latest: l.to_string(),
-                    });
-                }
-                None => {
-                    let which = if tpl.text.contains(PROVEN_SHA) {
-                        "latest umbrella (proven.yml) pin"
-                    } else {
-                        "latest suite pin"
-                    };
-                    let msg = format!("stale-pin check for {}: no {which} given", wf.path);
-                    if !not_checked.contains(&msg) {
-                        not_checked.push(msg);
-                    }
-                }
-                _ => {}
-            }
-
-            callers.push(CallerStatus {
-                file: wf.path.clone(),
-                template: tpl.path.clone(),
-                pin: Some(pin),
-                clean,
-            });
         }
     }
 
-    // Exact-copy templates (no pin placeholder): compared when a workflow of the same name exists.
     let caller_names: BTreeSet<&str> = caller_templates
         .iter()
         .map(|(t, _)| t.path.as_str())
         .collect();
-    for tpl in inp
-        .templates
-        .iter()
-        .filter(|t| !caller_names.contains(t.path.as_str()))
-    {
-        if let Some(wf) = inp
-            .workflows
-            .iter()
-            .find(|w| file_name(&w.path) == file_name(&tpl.path))
-        {
-            let same = wf.text == tpl.text;
-            if !same {
-                findings.push(Finding::EditedCaller {
-                    file: wf.path.clone(),
-                    template: tpl.path.clone(),
-                    certainty: Certainty::UnknownCause,
-                    first_diff_line: first_diff_line(&tpl.text, &wf.text),
-                });
-            }
-            callers.push(CallerStatus {
-                file: wf.path.clone(),
-                template: tpl.path.clone(),
-                pin: None,
-                clean: same,
-            });
-        }
-    }
+    check_exact_copies(inp, &caller_names, &mut acc);
+    check_lock(inp, &mut acc);
 
-    // Lock records: only meaningful if the repository carries a lock.
-    match inp.lock {
-        Some(lock) => {
-            for wf in inp.workflows {
-                if !lock_has_record(lock, &wf.path) {
-                    findings.push(Finding::MissingLockEntry {
-                        file: wf.path.clone(),
-                    });
-                }
-            }
-            not_checked.push(
-                "lock record contents: only presence of a record per workflow is checked".into(),
-            );
-        }
-        None => not_checked
-            .push("lock records: repository has no .github/workflows/actions.lock".into()),
-    }
-
-    callers.sort_by(|a, b| a.file.cmp(&b.file));
-    findings.sort_by_key(|f| format!("{f:?}"));
+    acc.callers.sort_by(|a, b| a.file.cmp(&b.file));
+    acc.findings.sort_by_key(|f| format!("{f:?}"));
     Report {
-        callers,
-        findings,
-        not_checked,
+        callers: acc.callers,
+        findings: acc.findings,
+        not_checked: acc.not_checked,
     }
 }
 
