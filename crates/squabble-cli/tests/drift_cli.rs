@@ -323,3 +323,106 @@ fn with_a_latest_pin_flag_stale_means_behind_that_pin() {
         .unwrap()
         .contains("--latest-suite-sha"));
 }
+
+/// Every vendored template that is a gate caller and says DE-ONBOARDED.
+fn de_onboarded_templates() -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = std::fs::read_dir(templates())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "yml"))
+        .filter_map(|p| {
+            let text = std::fs::read_to_string(&p).unwrap();
+            (text.contains("DE-ONBOARDED from actions.lock") && text.contains("__CICD_SUITE_SHA__"))
+                .then(|| (p.file_name().unwrap().to_string_lossy().into_owned(), text))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+fn lock_with(path: &str, body: &str) -> String {
+    format!("version: 'v0.0.3'\nworkflows:\n    '{path}':{body}\n")
+}
+
+#[test]
+fn every_de_onboarded_gate_caller_with_a_leaf_record_is_flagged_and_the_empty_entry_is_clean() {
+    let templates = de_onboarded_templates();
+    assert!(
+        templates.len() >= 10,
+        "expected the gate caller templates, found {}",
+        templates.len()
+    );
+    for (name, text) in &templates {
+        let path = format!(".github/workflows/{}", name.replace("-caller", ""));
+        let caller = text.replace("__CICD_SUITE_SHA__", LATEST);
+        let leaf = lock_with(
+            &path,
+            &format!("\n        - 'hyperpolymath/proven-cicd-and-workflows@{LATEST}'"),
+        );
+        let lock = ".github/workflows/actions.lock";
+
+        let case = format!("deonb-leaf-{name}");
+        let o = drift(&repo(&case, &[(&path, caller.clone()), (lock, leaf)]), &[]);
+        let v = json(&o);
+        let f = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["kind"] == "OnboardedGateCaller")
+            .unwrap_or_else(|| panic!("{name}: no OnboardedGateCaller in {:?}", kinds(&v)));
+        assert_eq!(f["file"], path.as_str(), "{name}");
+        assert_eq!(o.status.code(), Some(4), "{name}");
+
+        let case = format!("deonb-empty-{name}");
+        let o = drift(
+            &repo(&case, &[(&path, caller), (lock, lock_with(&path, " []"))]),
+            &[],
+        );
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{name}: the empty entry must be clean: {:?}",
+            kinds(&json(&o))
+        );
+    }
+}
+
+#[test]
+fn the_umbrella_caller_is_not_a_de_onboarded_template_and_may_keep_its_leaf() {
+    let proven = template("proven-caller.yml")
+        .replace("__PROVEN_SHA__", LATEST)
+        .replace("__PROVEN_TAG__", "v0.1.2");
+    let lock = lock_with(
+        ".github/workflows/proven.yml",
+        &format!("\n        - 'hyperpolymath/proven-cicd-and-workflows@{LATEST}'"),
+    );
+    let r = repo(
+        "umbrella-leaf",
+        &[
+            (".github/workflows/proven.yml", proven),
+            (".github/workflows/actions.lock", lock),
+        ],
+    );
+    let v = json(&drift(&r, &["--latest-proven-sha", LATEST]));
+    assert!(
+        !kinds(&v).contains(&"OnboardedGateCaller".to_string()),
+        "{:?}",
+        kinds(&v)
+    );
+}
+
+#[test]
+fn a_missing_key_is_reported_as_a_missing_entry_not_as_an_onboarded_caller() {
+    let lock = "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/other.yml': []\n".to_string();
+    let v = json(&drift(
+        &repo(
+            "deonb-absent",
+            &[
+                (GATE, gate(LATEST)),
+                (".github/workflows/actions.lock", lock),
+            ],
+        ),
+        &[],
+    ));
+    assert_eq!(kinds(&v), ["MissingLockEntry"]);
+}

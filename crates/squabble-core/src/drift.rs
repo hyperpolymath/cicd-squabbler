@@ -101,6 +101,18 @@ pub enum Finding {
     LeftoverGuardCaller { file: String, reason: String },
     /// The repository carries an `actions.lock` but it has no record for this workflow.
     MissingLockEntry { file: String },
+    /// A gate caller whose template says it is DE-ONBOARDED from `actions.lock`
+    /// (owner ruling 2026-11-30: "keep them out of the lock, follow the template")
+    /// still has leaf records in the lock. De-onboarded means the file's key is
+    /// present with an empty list, so a missing key is [`Finding::MissingLockEntry`]
+    /// instead. NOTE: a repository whose `check-lock-sync.sh` enforces "every
+    /// `uses:` is locked under its own workflow" will fail that gate on the
+    /// de-onboarded shape; the two rules conflict until the owner resolves it.
+    OnboardedGateCaller {
+        file: String,
+        template: String,
+        leaves: Vec<String>,
+    },
 }
 
 /// What was found for one caller, whether or not it drifted.
@@ -199,22 +211,51 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// The marker every de-onboarded template carries in its header comment.
+pub const DE_ONBOARDED_MARKER: &str = "DE-ONBOARDED from actions.lock";
+
+/// The key of a lock line: a quoted (or bare) path followed by `:`.
+fn lock_key(line: &str) -> Option<&str> {
+    let t = line.trim();
+    match t.chars().next() {
+        Some(q @ ('\'' | '"')) => t[1..]
+            .split_once(q)
+            .and_then(|(k, rest)| rest.starts_with(':').then_some(k)),
+        _ => t.split_once(':').map(|(k, _)| k),
+    }
+}
+
+/// The leaf records the lock lists for workflow `path`: `None` if the lock has
+/// no key for it, `Some(vec![])` for the empty entry (`'<file>': []`), else the
+/// listed pins. Only this one workflow's list is read, not what the pins mean.
+pub fn lock_record(lock: &str, path: &str) -> Option<Vec<String>> {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut lines = lock.lines();
+    let key_line = lines.by_ref().find(|l| lock_key(l) == Some(path))?;
+    let key_indent = indent(key_line);
+    let mut leaves = Vec::new();
+    for l in lines {
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        // The next key (or any line at the key's own indent or shallower) ends the list.
+        if indent(l) <= key_indent {
+            break;
+        }
+        if let Some(item) = t.strip_prefix("- ") {
+            leaves.push(item.trim().trim_matches(['\'', '"']).to_string());
+        }
+    }
+    Some(leaves)
+}
+
 /// Does `.github/workflows/actions.lock` hold a record for `path`?
 ///
 /// The lock maps each workflow path (quoted, under `workflows:`) to its pins.
 /// Only the key's presence is read here, not what it lists.
 pub fn lock_has_record(lock: &str, path: &str) -> bool {
-    lock.lines().any(|l| {
-        let t = l.trim();
-        // A record key is a quoted (or bare) path followed by `:`.
-        let key = match t.chars().next() {
-            Some(q @ ('\'' | '"')) => t[1..]
-                .split_once(q)
-                .and_then(|(k, rest)| rest.starts_with(':').then_some(k)),
-            _ => t.split_once(':').map(|(k, _)| k),
-        };
-        key == Some(path)
-    })
+    lock_record(lock, path).is_some()
 }
 
 /// Findings, caller statuses and unrun checks collected while analysing.
@@ -286,6 +327,27 @@ fn check_stale(wf: &File, tpl: &File, pin: &str, latest: Option<&str>, acc: &mut
     }
 }
 
+/// A gate caller whose template is DE-ONBOARDED must have no leaf record in the
+/// lock. A missing key is [`Finding::MissingLockEntry`], reported by [`check_lock`];
+/// with no lock at all there is nothing to check (and `check_lock` says so).
+fn check_deonboarded(wf: &File, tpl: &File, inp: &Inputs, acc: &mut Acc) -> bool {
+    let Some(lock) = inp.lock else { return true };
+    if !tpl.text.contains(DE_ONBOARDED_MARKER) {
+        return true;
+    }
+    match lock_record(lock, &wf.path) {
+        Some(leaves) if !leaves.is_empty() => {
+            acc.findings.push(Finding::OnboardedGateCaller {
+                file: wf.path.clone(),
+                template: tpl.path.clone(),
+                leaves,
+            });
+            false
+        }
+        _ => true,
+    }
+}
+
 /// One workflow that calls the template's reusable: pin, edit and staleness.
 fn check_caller(wf: &File, tpl: &File, mine: &[&Use], inp: &Inputs, acc: &mut Acc) {
     let first = mine[0];
@@ -330,6 +392,7 @@ fn check_caller(wf: &File, tpl: &File, mine: &[&Use], inp: &Inputs, acc: &mut Ac
     }
 
     clean &= check_stale(wf, tpl, &pin, latest, acc);
+    clean &= check_deonboarded(wf, tpl, inp, acc);
     acc.callers.push(CallerStatus {
         file: wf.path.clone(),
         template: tpl.path.clone(),
@@ -584,5 +647,77 @@ mod tests {
         let lock = "workflows:\n    '.github/workflows/gate.yml.bak':\n        - 'a/b@c'\n";
         assert!(!lock_has_record(lock, ".github/workflows/gate.yml"));
         assert!(lock_has_record(lock, ".github/workflows/gate.yml.bak"));
+    }
+
+    const DE_TPL: &str = "# DE-ONBOARDED from actions.lock, deliberately\nname: Gate\njobs:\n  gate:\n    uses: o/r/.github/workflows/gate.yml@__CICD_SUITE_SHA__ # cicd-suite main\n";
+    const GATE_PATH: &str = ".github/workflows/gate.yml";
+
+    fn run_de(template: &str, lock: Option<&str>) -> Report {
+        let wfs = [f(GATE_PATH, &template.replace(SUITE_SHA, SHA_A))];
+        let tpls = [f("gate-caller.yml", template)];
+        analyse(&Inputs {
+            workflows: &wfs,
+            templates: &tpls,
+            lock,
+            latest_suite_sha: Some(SHA_A),
+            latest_proven_sha: None,
+        })
+    }
+
+    #[test]
+    fn the_lock_reader_distinguishes_absent_empty_and_leaf_records() {
+        let lock = "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/a.yml': []\n    '.github/workflows/b.yml':\n        - 'o/r@aaaa'\n        - 'p/q@v1'\n    '.github/workflows/c.yml':\n        - 'x/y@z'\ndependencies:\n    'o/r@aaaa': {}\n";
+        assert_eq!(lock_record(lock, ".github/workflows/a.yml"), Some(vec![]));
+        assert_eq!(
+            lock_record(lock, ".github/workflows/b.yml"),
+            Some(vec!["o/r@aaaa".to_string(), "p/q@v1".to_string()])
+        );
+        assert_eq!(
+            lock_record(lock, ".github/workflows/c.yml"),
+            Some(vec!["x/y@z".to_string()])
+        );
+        assert_eq!(lock_record(lock, ".github/workflows/missing.yml"), None);
+        assert!(lock_has_record(lock, ".github/workflows/a.yml"));
+    }
+
+    #[test]
+    fn a_de_onboarded_gate_caller_with_a_leaf_record_is_a_finding() {
+        let lock = "workflows:\n    '.github/workflows/gate.yml':\n        - 'o/r@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\n";
+        let r = run_de(DE_TPL, Some(lock));
+        assert_eq!(
+            r.findings,
+            vec![Finding::OnboardedGateCaller {
+                file: GATE_PATH.into(),
+                template: "gate-caller.yml".into(),
+                leaves: vec!["o/r@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()],
+            }]
+        );
+        assert!(!r.callers[0].clean);
+    }
+
+    #[test]
+    fn the_empty_entry_is_the_de_onboarded_shape_and_is_clean() {
+        let lock = "workflows:\n    '.github/workflows/gate.yml': []\n";
+        let r = run_de(DE_TPL, Some(lock));
+        assert!(!r.drifted(), "{:?}", r.findings);
+    }
+
+    #[test]
+    fn an_absent_key_is_a_missing_entry_not_an_onboarded_caller() {
+        let lock = "workflows:\n    '.github/workflows/other.yml': []\n";
+        let r = run_de(DE_TPL, Some(lock));
+        assert_eq!(
+            r.findings,
+            vec![Finding::MissingLockEntry {
+                file: GATE_PATH.into()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_template_without_the_marker_may_keep_its_leaf_record() {
+        let lock = "workflows:\n    '.github/workflows/gate.yml':\n        - 'o/r@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\n";
+        let r = run_de(TPL, Some(lock));
+        assert!(!r.drifted(), "{:?}", r.findings);
     }
 }
