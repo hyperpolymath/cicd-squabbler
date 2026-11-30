@@ -296,3 +296,30 @@ fn bad_input_exits_2_with_nothing_on_stdout() {
         .unwrap();
     assert_eq!(o.status.code(), Some(2));
 }
+
+#[test]
+fn without_a_latest_pin_flag_stale_means_behind_vendor_time_main() {
+    // No --latest-suite-sha: the default comes from the vendor README, a branch tip.
+    let r = repo("vendor-default", &[(GATE, gate(OLD))]);
+    let o = Command::new(env!("CARGO_BIN_EXE_squabble"))
+        .args(["drift", "--json", "--repo", r.to_str().unwrap()])
+        .args(["--templates", templates().to_str().unwrap()])
+        .output()
+        .unwrap();
+    let v = json(&o);
+    assert_eq!(v["latest"]["suite_sha_source"], "templates-readme");
+    let means = v["latest"]["stale_pin_means"].as_str().unwrap();
+    assert!(means.starts_with("behind vendor-time main"), "{means}");
+    assert!(means.contains("not a release"), "{means}");
+    assert!(kinds(&v).contains(&"StalePin".to_string()));
+}
+
+#[test]
+fn with_a_latest_pin_flag_stale_means_behind_that_pin() {
+    let v = json(&drift(&repo("flag-meaning", &[(GATE, gate(OLD))]), &[]));
+    assert_eq!(v["latest"]["suite_sha_source"], "flag");
+    assert!(v["latest"]["stale_pin_means"]
+        .as_str()
+        .unwrap()
+        .contains("--latest-suite-sha"));
+}
