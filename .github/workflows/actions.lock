@@ -8,8 +8,7 @@ workflows:
         - 'github/codeql-action@v4.39.5'
     '.github/workflows/container-build.yml':
         - 'actions/checkout@v7.0.1'
-    '.github/workflows/creusot.yml':
-        - 'hyperpolymath/proven-cicd-and-workflows@6a35e510a41037adfd422b7f449c3503c5e26a98'
+    '.github/workflows/creusot.yml': []
     '.github/workflows/dependabot-automerge.yml':
         - 'dependabot/fetch-metadata@v3.1.0'
     '.github/workflows/dogfood-gate.yml':
