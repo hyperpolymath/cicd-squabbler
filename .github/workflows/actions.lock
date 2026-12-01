@@ -245,7 +245,7 @@ dependencies:
             - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
             - 'webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555'
     'metadatastician/standards@d55304a01b5260b0511aae0d14ed8b8770b00293':
-        ref: 'd55304a01b5260b0511aae0d14ed8b8770b00293'
+        ref: 'main'
         commit: 'sha1-d55304a01b5260b0511aae0d14ed8b8770b00293'
         owner_id: 297579217
         repo_id: 1116521501
