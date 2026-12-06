@@ -45,6 +45,7 @@ mod board;
 #[cfg(feature = "boj")]
 mod boj;
 mod chains;
+mod drift;
 mod fetch;
 mod fight;
 mod inbox;
@@ -81,6 +82,7 @@ fn main() -> ExitCode {
         },
         Some("fight") => fight::run(&args[2..]),
         Some("chains") => chains::run(&args[2..]),
+        Some("drift") => drift::run(&args[2..]),
         Some("zero-job") => zero_job::run(&args[2..]),
         Some("phase") => phase::run(&args[2..]),
         Some("verify-satisfied") => verify::run(&args[2..]),
@@ -124,6 +126,7 @@ fn main() -> ExitCode {
                 verify::USAGE.trim_start_matches("usage: squabble "),
                 triage::USAGE.trim_start_matches("usage: squabble "),
                 verdict::USAGE.trim_start_matches("usage: squabble "),
+                drift::USAGE.trim_start_matches("usage: squabble "),
                 relock::USAGE.trim_start_matches("usage: squabble ")
             );
             ExitCode::from(2)
