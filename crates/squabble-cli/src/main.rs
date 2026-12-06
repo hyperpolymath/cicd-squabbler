@@ -54,6 +54,7 @@ mod phase;
 mod relock;
 mod relock_gather;
 mod triage;
+mod verdict;
 mod verify;
 mod zero_job;
 
@@ -87,6 +88,7 @@ fn main() -> ExitCode {
         Some("verify-satisfied") => verify::run(&args[2..]),
         Some("board") => board::run(&args[2..]),
         Some("triage") => triage::run(&args[2..]),
+        Some("verdict") => verdict::run(&args[2..]),
         Some("relock") => relock::run(&args[2..]),
         Some("inbox-sweep") => inbox::run(&args[2..]),
         Some("--version") | Some("-V") => {
@@ -123,6 +125,7 @@ fn main() -> ExitCode {
                 inbox::USAGE.trim_start_matches("usage: squabble "),
                 verify::USAGE.trim_start_matches("usage: squabble "),
                 triage::USAGE.trim_start_matches("usage: squabble "),
+                verdict::USAGE.trim_start_matches("usage: squabble "),
                 drift::USAGE.trim_start_matches("usage: squabble "),
                 relock::USAGE.trim_start_matches("usage: squabble ")
             );
