@@ -18,6 +18,7 @@ pub mod admission;
 pub mod board;
 pub mod chains;
 pub mod done;
+pub mod drift;
 pub mod execution;
 pub mod gate;
 pub mod inbox;
@@ -27,6 +28,7 @@ pub mod outcome;
 pub mod polarity;
 pub mod rules;
 pub mod startup;
+pub mod verdict;
 
 use gate::{Gate, GateState};
 use moves::{LicenceFinding, Move};

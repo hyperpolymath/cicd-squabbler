@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proven/pr-verdict-fixture/v1",
+  "description": "One golden fixture: a complete evidence record and the verdict the design (section 3.3) says it must receive. `evidence` is validated separately against evidence.schema.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "description", "covers", "evidence", "expected"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "description": { "type": "string" },
+    "covers": { "type": "array", "items": { "type": "string", "pattern": "^(arm|cause|prop|step):[A-Za-z0-9/-]+$" } },
+    "evidence": { "type": "object" },
+    "expected": {
+      "type": "object",
+      "required": ["verdict"],
+      "properties": {
+        "verdict": { "enum": ["READY", "NEEDS-REVIEW", "PR-BROKEN", "CI-BROKEN", "CONFLICT", "WAITING-ON-OWNER", "SUPERSEDED/CONFUSED", "Unsettled"] }
+      }
+    }
+  }
+}

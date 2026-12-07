@@ -1,0 +1,203 @@
+{
+  "name": "ci-broken-infra-startup-failure-not-pr-edit",
+  "description": "The producing workflow start-failed on the head but the PR does not touch it: Infra StartupFailure, never PR-BROKEN.",
+  "covers": [
+    "arm:CI-BROKEN",
+    "cause:StartupFailure",
+    "step:4",
+    "prop:5"
+  ],
+  "evidence": {
+    "schema": "proven/pr-evidence/v1",
+    "repo": "o/r",
+    "pr": 5,
+    "evidence_at": "2026-11-30T13:00:00Z",
+    "proven_cicd_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "timeout_minutes": 180,
+    "head": {
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tree": "1111111111111111111111111111111111111111",
+      "ref": "feature",
+      "repo": "o/r"
+    },
+    "base": {
+      "ref": "main",
+      "exists": true,
+      "default_branch": "main",
+      "is_default": true,
+      "declared_release_branch": false,
+      "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tip_tree": "2222222222222222222222222222222222222222",
+      "merge_base": "cccccccccccccccccccccccccccccccccccccccc",
+      "ahead_by": 1,
+      "behind_by": 0,
+      "compare_status": "ahead"
+    },
+    "pull": {
+      "draft": false,
+      "author": "alice",
+      "author_is_bot": false,
+      "title": "Fix widget",
+      "labels": [],
+      "mergeable": true,
+      "mergeable_state": "clean",
+      "changes_requested": false,
+      "approvals": 1,
+      "reviewers": [],
+      "required_approvals": 1,
+      "requires_thread_resolution": true,
+      "review_threads": {
+        "total": 0,
+        "unresolved": 0,
+        "truncated": false
+      },
+      "review_threads_error": null,
+      "files": [
+        {
+          "filename": "src/lib.rs",
+          "status": "modified"
+        }
+      ],
+      "touches_gate_files": [],
+      "owner_acts": []
+    },
+    "superseded_inputs": {
+      "head_is_ancestor_of_tip": false,
+      "tree_equals_base": false,
+      "newer_duplicate_prs": [],
+      "newer_same_head_sha_prs": [],
+      "newer_bump_prs": []
+    },
+    "required": [
+      {
+        "context": "build",
+        "sources": [
+          "ruleset"
+        ],
+        "ruleset_id": 1,
+        "integration_id": 15368,
+        "profile_workflow": null,
+        "producer": null
+      },
+      {
+        "context": "test",
+        "sources": [
+          "ruleset"
+        ],
+        "ruleset_id": 1,
+        "integration_id": 15368,
+        "profile_workflow": ".github/workflows/test.yml",
+        "producer": null
+      }
+    ],
+    "obs": {
+      "head": {
+        "build": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        },
+        "test": {
+          "state": "Infra",
+          "infra_kind": "StartupFailure"
+        }
+      },
+      "base_tip": {
+        "build": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        },
+        "test": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        }
+      },
+      "merge_base": {
+        "build": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        },
+        "test": {
+          "state": "Pass",
+          "source": "check_run",
+          "conclusions": [
+            "success"
+          ]
+        }
+      },
+      "base_nearest": {
+        "build": {
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "obs": {
+            "state": "Pass",
+            "source": "check_run",
+            "conclusions": [
+              "success"
+            ]
+          }
+        },
+        "test": {
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "obs": {
+            "state": "Pass",
+            "source": "check_run",
+            "conclusions": [
+              "success"
+            ]
+          }
+        }
+      }
+    },
+    "workflow_runs": {
+      "head": [
+        {
+          "id": 11,
+          "name": "test.yml",
+          "path": ".github/workflows/test.yml",
+          "event": "pull_request",
+          "status": "completed",
+          "conclusion": "startup_failure",
+          "run_attempt": 1,
+          "created_at": "2026-11-30T12:00:00Z",
+          "startup_failure": true
+        }
+      ],
+      "base_tip": [
+        {
+          "id": 12,
+          "name": "test.yml",
+          "path": ".github/workflows/test.yml",
+          "event": "pull_request",
+          "status": "completed",
+          "conclusion": "success",
+          "run_attempt": 1,
+          "created_at": "2026-11-30T12:00:00Z",
+          "startup_failure": false
+        }
+      ]
+    },
+    "producers": null,
+    "limitations": [
+      "fixture"
+    ]
+  },
+  "expected": {
+    "verdict": "CI-BROKEN",
+    "cause": "Infra",
+    "infra": "StartupFailure",
+    "checks": [
+      "test"
+    ]
+  }
+}
