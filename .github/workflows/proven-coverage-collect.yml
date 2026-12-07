@@ -78,7 +78,7 @@ jobs:
           toolchain: ${{ env.PROVEN_COV_RUST_TOOLCHAIN }}
           components: llvm-tools-preview
       # proven-cicd:local-next
-      - uses: taiki-e/install-action@v2.90.11
+      - uses: taiki-e/install-action@v2.90.13
         if: ${{ steps.detect.outputs.rust == 'true' }}
         with:
           tool: cargo-llvm-cov
@@ -89,7 +89,7 @@ jobs:
           otp-version: ${{ env.PROVEN_COV_OTP_VERSION }}
           elixir-version: ${{ env.PROVEN_COV_ELIXIR_VERSION }}
       # proven-cicd:local-next
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         if: ${{ steps.detect.outputs.js == 'true' }}
         with:
           node-version: ${{ env.PROVEN_COV_NODE_VERSION }}
