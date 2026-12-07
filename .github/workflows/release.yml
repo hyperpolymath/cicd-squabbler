@@ -96,7 +96,7 @@ jobs:
         with:
           subject-path: 'dist/*'
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3.0.4
+        uses: softprops/action-gh-release@v3.0.5
         with:
           files: dist/*
           fail_on_unmatched_files: true
