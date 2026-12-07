@@ -113,7 +113,6 @@ fn main() -> ExitCode {
                  squabble {}\n  \
                  squabble {}\n  \
                  squabble {}\n  \
-                 squabble {}\n  \
                  squabble --version\n\n\
                  EXIT CODES:\n  \
                  0 ok · 2 failure · 3 no `required_status_checks` rule on the base branch · 4 chains/zero-job: blocking finding · 5 verify-satisfied: agent items remain · 6 board or inbox-sweep: incomplete\n",

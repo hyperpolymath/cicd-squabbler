@@ -15,7 +15,9 @@
 # Each later source still needs its own proof run; this is not a whole-engine proof.
 #
 # The caller's full `uses:` SHA pins both the workflow and its gate scripts.
-# Keep actions.lock in sync with this pin and the workflow's nested actions.
+# Full-SHA pin, DE-ONBOARDED from actions.lock, no `secrets:` — see
+# rust-ci.yml in the templates/ of proven-cicd-and-workflows for why. Its lock
+# entry is the empty list; advance the pin here only, and do not re-add a leaf.
 name: Creusot Gate
 
 on:
