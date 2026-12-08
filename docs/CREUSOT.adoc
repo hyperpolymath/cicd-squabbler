@@ -135,6 +135,16 @@ The nightly is not a preference: Creusot is built against exactly one nightly
 per release (upstream's `rust-toolchain` at the tag), and a mismatch fails at
 translation time rather than at build time. Move all three, or none.
 
+== Diagnosing a failed installation
+
+In https://github.com/hyperpolymath/cicd-squabbler/actions/runs/41220124068[run 41220124068],
+the Creusot installer failed and the proof step was skipped. Given that job's
+step outcomes, `squabble phase` reports `PrerequisiteMissing` using the exact
+installer name in `.machine_readable/bot_directives/execution_taxonomy.a2ml`.
+The separate `Adjudicate` step handles several outcomes. Its name alone cannot
+identify an installer failure. The pinned shared gate reads the proof step's
+outcome and execution evidence to make that distinction.
+
 == Installing the toolchain
 
 [source,sh]

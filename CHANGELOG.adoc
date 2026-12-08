@@ -196,6 +196,9 @@ https://semver.org/spec/v2.0.0.html[Semantic Versioning].
   against the pin instead of treating any `cargo creusot` as ready, and the dev
   container no longer pipes a remote installer into a shell either — it verifies
   the published digest first, as the host installer now does.
+* Issue #148: `squabble phase` classifies the observed Creusot installer failure
+  as `PrerequisiteMissing`. Local verification now invokes `cargo creusot` for
+  v0.14.0 and the installer queries the version with `cargo creusot version`.
 
 * `squabble-forge` REST: an API path is now validated before it becomes an
   argument to `gh` — empty, over-long, option-looking, upward-traversing, or any

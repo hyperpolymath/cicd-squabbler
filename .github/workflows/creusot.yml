@@ -7,7 +7,7 @@
 # proof that has no contracts behind it, and — when obligations exist — installs
 # Creusot at a pinned release, proves a planted FALSE contract to show the prover
 # can say no, proves a planted TRUE one, and only then runs
-# `cargo creusot prove` in every crate that carries contracts.
+# `cargo creusot` in every crate that carries contracts.
 #
 # What it covers here: verification/squabble-creusot. Hosted run 41909189438
 # discharged its obligations at merge checkout f9499a8de0b8c525459a669e2cdbcacf83a49b85
@@ -46,7 +46,7 @@ jobs:
       # dependency: prove nothing, claim nothing. Fail rather than warn.
       enforce_hollow: true
       # `prove_args` is deliberately EMPTY and must stay that way. The gate
-      # appends it to `cargo creusot prove` for the caller's crates *and* for its
+      # appends it to `cargo creusot` for the caller's crates *and* for its
       # two planted control crates, which define no such feature: passing
       # `--features creusot` here turns both controls into compile errors — the
       # false control then "refuses" for the wrong reason (a hollow pass) and the
