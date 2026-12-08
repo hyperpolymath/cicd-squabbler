@@ -4,7 +4,7 @@
 name = "squabble-creusot"
 version = "0.1.0"
 edition = "2021"
-description = "Creusot contracts for the squabbler's load-bearing invariants — stated, not yet discharged"
+description = "Creusot contracts for the squabbler's load-bearing invariants; source-bound proof receipt in docs/CREUSOT.adoc"
 license = "MPL-2.0"
 authors = ["Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>"]
 repository = "https://github.com/hyperpolymath/cicd-squabbler"
@@ -54,3 +54,4 @@ creusot-std = { version = "0.14", optional = true }
 # Only for the stable-Rust mirror tests, which check that the model in
 # `src/model.rs` agrees with the real implementation in `squabble-core`.
 squabble-core = { path = "../../crates/squabble-core" }
+serde_json = "1"

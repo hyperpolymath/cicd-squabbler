@@ -49,11 +49,11 @@ workflows and pinned actions. Nothing is written anywhere.
 squabble chains . ../standards gh:hyperpolymath/typed-wasm --follow 1
 ----
 
-* *Blocking* (exit 4): dependency cycles, and dead upstreams. A deleted action
-  repo produces no check run at all, so the board reads green.
+* *Blocking* (exit 4): dependency cycles, dead upstreams, and moved upstream
+  coordinates confirmed in requested subjects or through exact pinned
+  dependency routes. A deleted reusable workflow can fail before any job reports.
 * *Warnings*: diamonds (one repo's CI receives an upstream at two pins, one
-  of them via a reusable workflow), pin skew across repos, tag/branch pins,
-  and **moved upstreams** (see below).
+  of them via a reusable workflow), pin skew across repos, and tag/branch pins.
 * It also prints an upstreams-first landing order and the longest chain.
 
 Every upstream coordinate is resolved through REST with redirects followed, and
@@ -61,9 +61,14 @@ its canonical `full_name` is compared with the name as written — names, never
 pins. A difference is reported as a moved upstream: a reusable coordinate under
 a renamed/transferred owner can die as a zero-job `startup_failure` ("workflow
 was not found") that no PR check list shows, so it is named *before* CI goes
-quiet. It stays a warning while the redirect still works (that is a risk, not an
-observed failure); `squabble zero-job` is what turns an observed failure into a
-blocking finding. The same canonicalisation groups pin skew, so the old and new
+quiet. A confirmed reference blocks even when the repository API follows a
+redirect: Actions does not redirect the `uses:` reference. A reference found
+only on an upstream's default branch remains an unconfirmed warning unless
+every hop from a requested subject matches the scanned revision and called
+workflow file. The report retains both confirmed and unconfirmed locations.
+`squabble zero-job` separately reports
+the failed runs that were actually observed. The same canonicalisation groups
+pin skew, so the old and new
 spellings of one upstream cannot hide a split. `--no-canonical` skips the REST
 reads and says so — a deliberate blind spot, not a clean bill.
 
@@ -76,7 +81,8 @@ layer.
 
 Some workflows fail *before any job exists*. GitHub creates no check run, the PR
 check list stays tidy, and a required context is simply absent. Two first-class
-classes are modelled, each with its own move:
+coordinate classes are modelled, each with its own move. Optional native lock
+verification adds source diagnoses which never propose permission changes:
 
 [cols="2,1,2"]
 |===
@@ -96,20 +102,67 @@ classes are modelled, each with its own move:
   (a different coordinate may already be admitted, and under `verified_allowed`
   an uncovered action is reported `Unattributed` rather than refused, because
   creator status cannot be resolved here).
+
+| *invalid native Actions lock*
+| Diagnosis only
+| The official native parser rejected the lock at the failed run's exact
+  source revision. Retain its exit and diagnostic, then review a candidate
+  produced by the repository's official regeneration chain.
+
+| *Actions lock/workflow mismatch*
+| Diagnosis only
+| The official offline verifier reported coverage findings for this workflow
+  at the failed run's exact source revision. This is separate from malformed
+  lock syntax and from a tool or setup failure.
 |===
 
 [source,sh]
 ----
 squabble zero-job . --limit 30        # attribute the latest zero-job runs
 squabble zero-job . --limit 30 --json # the same, machine-readable
+squabble zero-job . --actions-lock-verifier /verified/gh-actions-lock --json
 ----
 
 Per run it reports the repo, the workflow, the coordinate **as written**, the
 canonical target, and the required allow-list pattern — plus the sequencing: fix
 the repoint first, then admit the canonical pattern if the run is still refused.
-Exit `4` means zero-job runs were observed, attributed or not: a run it cannot
-attribute is still a run that never reported. Exit `0` speaks only for the
-scanned window.
+Both `startup_failure` and ordinary `failure` conclusions are investigated;
+GitHub reports both for runs which created no jobs. The jobs endpoint must
+independently establish a zero count before source attribution. Ordinary
+failures with observed jobs belong to execution-phase diagnosis. Unreadable
+counts and contradictory startup evidence remain visible and blocking without
+inventing a zero count or proposing a repair.
+
+The run's full commit ID must match the local repository root and its
+unmodified workflow tree. A different revision, nested directory, unreadable
+source, or changed workflow stays `Unattributed`; a current checkout cannot
+explain a historical run by coincidence. Exit `4` means a failed candidate
+remains in the report, attributed or not. Exit `0` speaks only for the scanned
+window.
+
+`--actions-lock-verifier` takes an absolute path to an independently verified
+official `gh-actions-lock` v0.2.0 binary. It invokes only `--version` and
+`--verify-local --json --hostname github.com`: no download, resolution, auth,
+network request or write mode. Tokens and subject-override environment variables
+are removed from that child process. The JSON report retains the tool version,
+exact source, exit, stdout, stderr and classification.
+
+The native probe requires a *pristine full checkout*, including ignored and
+untracked files, with no symlink/gitlink inputs or hidden index changes. Use a
+fresh checkout at the failed run's commit. This stricter opt-in requirement
+includes same-repository `$/...` action definitions outside workflows: an
+ignored `action.yml` can shadow a committed `action.yaml`. If that complete
+input set cannot be bound to the source, the probe is explicitly unverified.
+The command never removes or changes a dirty file to meet the requirement.
+An unavailable optional lock probe is retained beside any independently
+established coordinate attribution; it neither hides that diagnosis nor
+establishes a lock repair or a successful verification.
+
+The native reader checks the official exit/JSON contract and complete workflow
+population. Empty, malformed, partial, duplicate-key, contradictory or unknown
+verifier-version output cannot become verified. A local verification pass is coverage
+evidence only; a reproduced source defect is not proof of the sole GitHub
+startup cause. Neither is a CI pass, repair outcome or training success.
 
 `zero-job` is *outside* `squabble-contract/1.0.0`: that revision's surface stays
 at four subcommands, and nothing here adds meaning to it. Like `chains`, the
@@ -119,6 +172,32 @@ contract costs a consumer nothing.
 Both moves only let a check *start*. Neither drops a required context, weakens a
 check, nor edits settings: `squabble ≠ bypass` holds, and nothing here is a
 green. A missing or skipped check cannot be made green by a diagnosis.
+
+== Where a run stopped: preflight is not a finding
+
+A red check says *that* a run failed; it never says whether the policy ran. A job
+that dies in runner setup, provisioning or lock resolution is not a verdict on
+the code, and attributing it by the workflow's shape dispatches work nobody can
+do.
+
+[source,sh]
+----
+gh api repos/o/r/actions/jobs/12345 > job.json
+squabble phase job.json --repo .      # class · step · handoff · owner
+----
+
+`squabble phase` classifies step evidence into the outcomes an estate report must
+keep distinct — *not started* (zero jobs: attributed by `zero-job`/`chains`),
+*preflight*, *prerequisite missing*, *policy step failed* (where, never why: read
+the policy's own report), and *verified* (still subject to `polarity`'s vacuity
+check) — or refuses with a reason (`Unclassified`). Step names live in
+`.machine_readable/bot_directives/execution_taxonomy.a2ml`, never in the engine.
+No class constructs a check, drops a context or reaches green: `squabble ≠
+bypass` holds, and `phase` has no exit code that means green.
+
+The role, ownership map, gaps and handoffs across `cicd-suite`, `standards`,
+`reposystem`, `proven-tests-and-benches`, Hypatia and `gitbot-fleet`:
+`docs/reports/estate-integration/2026-10-31-ci-diagnosis-coverage.adoc`.
 
 == Rust deductive verification (Creusot)
 
@@ -138,12 +217,21 @@ just verify-mirror    # stable Rust: the model vs the real engine
 just verify-creusot   # the prover: discharge the obligations
 ----
 
-**Stated, not proved.** No obligation has been discharged, and this repository's
-own `Rust CI` currently ends as a zero-job `startup_failure`, so CI has not
-compiled the workspace either. `.github/workflows/creusot.yml` calls the estate's
-`creusot-gate.yml`, which fails a claim of proof with no contracts behind it and
-reports *no proof performed* rather than a verdict when the prover cannot be
-shown to work. Details and the licence note: `docs/CREUSOT.adoc`.
+**Hosted proof recorded for an exact source revision.** On 2026-11-04,
+https://github.com/hyperpolymath/cicd-squabbler/actions/runs/41909189438/job/126852164109[job 126852164109]
+rejected the planted false contract, proved the true control, then discharged
+the obligations in `verification/squabble-creusot` at merge checkout
+`f9499a8de0b8c525459a669e2cdbcacf83a49b85`. `Proved (13 files)` is the
+prover's file-level result, not a theorem count. The gate's zero trusted-axiom
+field counts only tracked Rust lines containing the literal `#[trusted]`;
+it does not count axioms from dependencies or the prover. That checkout combines
+PR head
+`1fd9db9bb94d9ac8ed54f7a6ef4f8c51ff35a848` with base
+`17284299184fd31a10c7bf382f02262cd0ab308c`. This receipt covers the separate
+contract crate at that revision; later revisions and the operational engine
+need their own validation. The gate still reports *no proof performed* when
+it cannot establish a working prover. Scope, historical environment failures
+and the licence note: `docs/CREUSOT.adoc`.
 
 == Downstream integration contracts (pinned, immutable revisions)
 
@@ -201,7 +289,7 @@ check away, or any override are provably *not* paths to green.
 | `crates/squabble-app`  | The loopback HTTP backend (axum, `127.0.0.1:7741`): serves the shared planner to the boj-server `cicd-squabbler-mcp` cartridge. The GitHub App *webhook* leg (trigger button + octocrab) is still to come — no webhook route is registered.
 | `crates/squabble-forge`| Forge access: GitHub GraphQL via `gh api graphql`, batched, validated against a committed schema snapshot. REST where GraphQL has no equivalent — notably `repos/{o}/{n}` for canonical `full_name` resolution (redirects followed, names compared).
 | `spark/`               | The formal heart. `Gate_Machine` + the proved theorem `green ⇔ (non-empty ∧ all passed)`.
-| `verification/squabble-creusot` | The Rust twin of `spark/`: Creusot contracts for the same invariants, plus a stable-Rust mirror that fails if the engine drifts from them. **Stated, not proved** — no obligation has been discharged yet. See `docs/CREUSOT.adoc`.
+| `verification/squabble-creusot` | Creusot contracts for the scalar invariants, plus a stable-Rust mirror that tests for drift from the engine. A hosted proof discharged the contract crate at merge checkout `f9499a8…` on 2026-11-04; this does not certify later source or the whole engine. Exact receipt and scope: `docs/CREUSOT.adoc`.
 |===
 
 == Verify it yourself
@@ -250,7 +338,7 @@ squabbler run). Every move *satisfies* the gate:
   `squabble zero-job` reports attribution per observed zero-job run. Diagnosis
   and sequencing only — neither move makes anything green.
 
-Red→green *code* fixes are deliberately *out of scope* for v0.1: "fixing" a
+Red→green *code* fixes were out of scope for v0.1: "fixing" a
 failing test by weakening it would violate squabble ≠ bypass.
 
 == Licensing

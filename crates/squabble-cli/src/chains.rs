@@ -27,8 +27,8 @@
 //! as it is when `--follow` finds it.
 //!
 //! Nothing is written anywhere. Exit `0` = no blocking finding, `4` = at
-//! least one blocking finding (a cycle or a dead upstream). A moved upstream
-//! is a warning. Exit `2` = usage or tool failure, including a run where no
+//! least one blocking finding (a cycle, dead upstream or moved coordinate).
+//! Exit `2` = usage or tool failure, including a run where no
 //! repository could be read at all.
 
 use squabble_core::chains::{
@@ -239,9 +239,9 @@ fn collect(
                 }
                 squabble_core::startup::CanonicalResolution::Canonical => {}
                 squabble_core::startup::CanonicalResolution::Unverified { reason } => {
-                    graph
-                        .notes
-                        .push(format!("canonical name for `{written}` unverified: {reason}"));
+                    graph.notes.push(format!(
+                        "canonical name for `{written}` unverified: {reason}"
+                    ));
                 }
             }
         }
@@ -283,7 +283,9 @@ fn narrate(r: &ChainsReport) -> String {
         o.push_str(&format!("  {repo}: {line}\n"));
     }
     if !r.canonical.is_empty() {
-        o.push_str("\ncanonical names (REST, redirects followed — names compared, pins untouched):\n");
+        o.push_str(
+            "\ncanonical names (REST, redirects followed — names compared, pins untouched):\n",
+        );
         for (written, canonical) in &r.canonical {
             o.push_str(&format!(
                 "  {written} → {canonical} (MOVED — repoint, same pin)\n"
@@ -369,9 +371,20 @@ fn details(f: &Finding) -> Vec<String> {
     };
     match f {
         Finding::Cycle { .. } => Vec::new(),
-        Finding::DeadUpstream { consumers, .. } | Finding::MovedUpstream { consumers, .. } => {
-            consumers.iter().map(at).collect()
-        }
+        Finding::DeadUpstream { consumers, .. } => consumers.iter().map(at).collect(),
+        Finding::MovedUpstream {
+            consumers,
+            unconfirmed_consumers,
+            ..
+        } => consumers
+            .iter()
+            .map(at)
+            .chain(
+                unconfirmed_consumers
+                    .iter()
+                    .map(|edge| format!("{} (upstream revision unconfirmed)", at(edge))),
+            )
+            .collect(),
         Finding::Diamond { routes, .. } => routes
             .iter()
             .map(|r| {
@@ -473,8 +486,10 @@ mod tests {
     const APP: &str = "jobs:\n  gov:\n    uses: me/standards/.github/workflows/gov.yml@1111111111111111111111111111111111111111\n  b:\n    steps:\n      - uses: me/dead-action@v1\n      - uses: actions/checkout@v4\n";
     const GOV: &str = "jobs:\n  x:\n    steps:\n      - uses: actions/checkout@v5\n";
     const MOVED_APP: &str = "jobs:\n  gov:\n    uses: old/stds/.github/workflows/gov.yml@2222222222222222222222222222222222222222\n";
-    const SKEW_A: &str = "jobs:\n  a:\n    steps:\n      - uses: old/lib@1111111111111111111111111111111111111111\n";
-    const SKEW_B: &str = "jobs:\n  b:\n    steps:\n      - uses: new/lib@2222222222222222222222222222222222222222\n";
+    const SKEW_A: &str =
+        "jobs:\n  a:\n    steps:\n      - uses: old/lib@1111111111111111111111111111111111111111\n";
+    const SKEW_B: &str =
+        "jobs:\n  b:\n    steps:\n      - uses: new/lib@2222222222222222222222222222222222222222\n";
 
     /// A REST fake: resolves every requested name as canonical unless the test
     /// declares a move or a 404 for it.
@@ -622,6 +637,7 @@ mod tests {
                     written,
                     canonical,
                     consumers,
+                    ..
                 } => Some((written, canonical, consumers)),
                 _ => None,
             })
@@ -644,21 +660,112 @@ mod tests {
             text.contains("zero-job `startup_failure`"),
             "the finding must name the invisible class: {text}"
         );
-        assert_eq!(exit_for(&r), ExitCode::SUCCESS);
-        assert!(r.findings.iter().any(|f| f.severity() == Severity::Warning));
+        assert_eq!(exit_for(&r), ExitCode::from(BLOCKING_EXIT));
+        assert!(r
+            .findings
+            .iter()
+            .any(|f| f.severity() == Severity::Blocking));
+    }
+
+    #[test]
+    fn moved_details_label_only_unconfirmed_consumers() {
+        use squabble_core::chains::{Edge, EdgeKind, Pin};
+
+        let edge = |from: &str, file: &str, pin: &str| Edge {
+            from: RepoId::new(from),
+            file: file.into(),
+            to: RepoId::new("old/tool"),
+            kind: EdgeKind::Action,
+            path: None,
+            pin: Pin::parse(pin),
+            version_hint: None,
+        };
+        let finding = Finding::MovedUpstream {
+            written: RepoId::new("old/tool"),
+            canonical: RepoId::new("new/tool"),
+            consumers: vec![edge(
+                "me/app",
+                "ci.yml",
+                "1111111111111111111111111111111111111111",
+            )],
+            unconfirmed_consumers: vec![edge(
+                "me/shared",
+                "build.yml",
+                "2222222222222222222222222222222222222222",
+            )],
+        };
+        assert_eq!(
+            details(&finding),
+            [
+                "me/app:ci.yml @111111111111",
+                "me/shared:build.yml @222222222222 (upstream revision unconfirmed)",
+            ]
+        );
     }
 
     #[test]
     fn a_dead_upstream_is_found_by_rest_even_without_follow() {
-        let rest = CanonicalRest(vec![("me/dead-action", CanonicalResolution::NotFound)]);
-        let r = collect(&args(0), &canned(), &rest);
+        let r = collect(
+            &args(0),
+            &gone_owner_fixture(),
+            &AbsentRepository {
+                owner_exists: false,
+            },
+        );
         assert!(r.has_blocking(), "{}", narrate(&r));
         assert!(r.findings.iter().any(|f| matches!(
             f,
-            Finding::DeadUpstream { target, .. } if target == &RepoId::new("me/dead-action")
+            Finding::DeadUpstream { target, .. } if target == &RepoId::new("gone/dead-action")
         )));
         // It was probed, so it is no longer claimed as an unprobed frontier.
-        assert!(!r.frontier.contains(&RepoId::new("me/dead-action")));
+        assert!(!r.frontier.contains(&RepoId::new("gone/dead-action")));
+        assert_eq!(
+            r.cost.as_ref().unwrap().rest_calls,
+            2,
+            "repository and owner absence are both observed"
+        );
+    }
+
+    fn gone_owner_fixture() -> Canned {
+        Canned(vec![("me/app", Some(vec![("ci.yml", "jobs:\n  scan:\n    steps:\n      - uses: gone/dead-action@1111111111111111111111111111111111111111\n")]))])
+    }
+
+    struct AbsentRepository {
+        owner_exists: bool,
+    }
+
+    impl RestTransport for AbsentRepository {
+        fn get(&self, path: &str) -> Result<RestResponse, String> {
+            let status = match path {
+                "repos/gone/dead-action" => 404,
+                "users/gone" if !self.owner_exists => 404,
+                "users/gone" => 200,
+                _ => return Err(format!("unexpected path {path}")),
+            };
+            Ok(RestResponse {
+                status,
+                location: None,
+                body: "{}".into(),
+            })
+        }
+    }
+
+    #[test]
+    fn repository_404_with_an_existing_owner_does_not_prove_a_dead_upstream() {
+        let r = collect(
+            &args(0),
+            &gone_owner_fixture(),
+            &AbsentRepository { owner_exists: true },
+        );
+        assert!(!r.has_blocking());
+        assert!(!r
+            .findings
+            .iter()
+            .any(|f| matches!(f, Finding::DeadUpstream { .. })));
+        assert!(r
+            .notes
+            .iter()
+            .any(|n| n.contains("absence is not established")));
     }
 
     #[test]
@@ -733,9 +840,11 @@ mod tests {
         assert_eq!(a.follow, 2);
         assert!(a.json);
         assert!(!a.no_canonical);
-        assert!(parse_args(&["--no-canonical".into(), "gh:me/y".into()])
-            .unwrap()
-            .no_canonical);
+        assert!(
+            parse_args(&["--no-canonical".into(), "gh:me/y".into()])
+                .unwrap()
+                .no_canonical
+        );
         assert!(parse_args(&[]).is_err());
         assert!(parse_args(&["--batch".into(), "0".into(), "x".into()]).is_err());
         assert!(parse_args(&["--nope".into()]).is_err());
