@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MPL-2.0
+= Handover, 2026-12-08: CI programme W49 work in cicd-squabbler
+:toc:
+
+Written at the hub's request; low credit, so this records state only. It claims
+nothing that was not observed. "Verified" means run on a checkout of the named commit.
+
+== What landed on main (13b8348)
+
+* S3: `squabble verdict` and `squabble-core::verdict` (#178), pinned to the vendored
+  PR-verdict corpus at proven-cicd 41dfc65 (58 fixtures).
+* S4: Creusot contracts for verdict properties 3 and 5, in `verification/squabble-creusot`
+  (#179, landed on main through #184). The contracts model the verdict rules; they do
+  not prove `derive`. The Creusot proof runs only in the hosted Creusot Gate.
+* S9: `squabble drift`, read-only (#180). Unwired: nothing here adds a workflow.
+* Lock checker: `scripts/check-lock-sync.sh` vendored verbatim from rsr-template-repo@6e7762f
+  (sha256 3151d3b1bd474dbfe065fc7971ceac009abfa40f17fdc731f987397856e4a8a0); `creusot.yml`
+  de-onboarded from `actions.lock`; one-line relock (#181, #182).
+* W49 design material under `docs/upstream/proven-cicd-w49/` (read-only copy) (#186).
+* A compile fix for the usage template (#185 did not carry it; #189 did).
+
+Verified on main 13b8348: `cargo build -p squabble-cli` finishes;
+`cargo test -p squabble-cli -p squabble-core` passes, 0 failed; the verification crate's
+11 mirror tests pass with `--no-default-features`. Main's own CI results were not read.
+
+== Open, and why
+
+. rsr-template-repo#504 (upstream fixes to the lock checker). When it merges, open one draft
+  PR here that re-vendors `scripts/check-lock-sync.sh` from the merged main commit. Expected
+  sha256: d2509a593dfba5b4035c67472d44159e6bbaf0e41ed78454499d74f9ffdac0d7. If it differs,
+  report the new hash first. The session that did this work could not read that repo.
+. Hypatia rule SD022 fires on the vendored `CI-PROGRAMME-2026-W49.adoc` (line 470 cites
+  `src/Proven/PrVerdict/`, which does not exist here). Owner ruling: fix at source. Proposed
+  upstream wording: "a total Idris2 `classify` module (PrVerdict) in the proven library". After
+  it merges in proven-cicd-and-workflows, re-vendor the doc here. Do not edit the vendored copy.
+. Decision: whether to add `scripts/lock-sync-fix.sh` here. The re-vendored checker prints its
+  repair hint only if that helper sits next to it. It does not exist in this repo.
+
+== Not done
+
+* No wiki pages were written: the wiki repository is not attached to the session.
+* No README, ROADMAP or PROOF-STATUS changes: the facts above are not claimed anywhere else here.
+* This repo has no `chora.deed`. `CLAUDE.md` was left as is; its status line was not re-verified.
