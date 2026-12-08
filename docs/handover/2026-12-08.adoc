@@ -30,7 +30,7 @@ Verified on main 13b8348: `cargo build -p squabble-cli` finishes;
   sha256: d2509a593dfba5b4035c67472d44159e6bbaf0e41ed78454499d74f9ffdac0d7. If it differs,
   report the new hash first. The session that did this work could not read that repo.
 . Hypatia rule SD022 fires on the vendored `CI-PROGRAMME-2026-W49.adoc` (line 470 cites
-  `src/Proven/PrVerdict/`, which does not exist here). Owner ruling: fix at source. Proposed
+  a directory under a Proven source tree that does not exist in this repo). Owner ruling: fix at source. Proposed
   upstream wording: "a total Idris2 `classify` module (PrVerdict) in the proven library". After
   it merges in proven-cicd-and-workflows, re-vendor the doc here. Do not edit the vendored copy.
 . Decision: whether to add `scripts/lock-sync-fix.sh` here. The re-vendored checker prints its
