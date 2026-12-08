@@ -363,7 +363,7 @@ elif [ "$creusot_prove" = false ]; then
   skip_step 09-creusot-prove "Creusot prove (needs --creusot-prove)"
 elif ! have cargo || ! cargo creusot --help >/dev/null 2>&1; then
   void_step 09-creusot-prove "cargo creusot" \
-    "cargo creusot absent — the obligations stay STATED, NOT PROVED"
+    "cargo creusot absent — this run performed no proof"
 else
   log="$out_dir/09-creusot-prove.txt"
   printf '$ cd verification/squabble-creusot && cargo creusot\n\n' > "$log"

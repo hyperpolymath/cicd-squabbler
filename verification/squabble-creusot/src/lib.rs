@@ -19,20 +19,20 @@
 //!   a **literal** `#[requires]`/`#[ensures]` pair per obligation, which is what
 //!   the estate gate counts.
 //!
-//! # Status: stated, not discharged
+//! # Status: source-bound hosted proof receipt
 //!
-//! These obligations have been **written, never proved**. No run has reached
-//! Why3: the environment this crate was added in has no Rust toolchain, and
-//! this repository's own Rust CI currently dies as a zero-job
-//! `startup_failure`, so CI has not compiled the workspace either. The shared
-//! estate gate has a real-tool canary validated upstream; that canary proves a
-//! fixture, not this crate. An installer failure means these obligations were
-//! not exercised, and this repo's execution taxonomy reports the observed
-//! Creusot installer step as `PrerequisiteMissing`. The shared gate's aggregate
-//! `Creusot verdict` still needs to distinguish that from a failed proof and
-//! report that no proof was performed. Do not describe this crate as
-//! verified until a run of this crate's obligations succeeds; the honest phrase
-//! is **stated, not proved**.
+//! Run 41909189438, proof job 126852164109, discharged this verification crate
+//! at merge revision f9499a8de0b8c525459a669e2cdbcacf83a49b85. It rejected the
+//! false control, proved the true control, and reported Proved (13 files), a
+//! file-level result rather than a theorem count. The gate's zero trusted-axiom
+//! field counts lines with the exact trusted-attribute spelling in tracked Rust
+//! files only; it does not count dependency or prover axioms. See docs/CREUSOT.adoc
+//! for the spelling, full source and gate pins:
+//! <https://github.com/hyperpolymath/cicd-squabbler/actions/runs/41909189438/job/126852164109>.
+//!
+//! That receipt does not prove the whole operational engine or later source.
+//! The stable mirror tests remain a separate validation step, and a new
+//! revision needs its own qualification before receiving a proof claim.
 //!
 //! # Why a separate crate
 //!

@@ -42,7 +42,7 @@
 
 [metadata]
 version = "0.1.0"
-last-updated = "2026-11-01"
+last-updated = "2026-12-08"
 spec = "https://github.com/hyperpolymath/cicd-squabbler/blob/main/docs/reports/estate-integration/2026-10-31-ci-diagnosis-coverage.adoc"
 status = "wired into `squabble phase`; NOT yet wired into `squabble fight` (see proposal P-2)"
 
@@ -76,6 +76,9 @@ setup-steps = [
   "Check out the calling repository",
   "Resolve the cicd-suite commit this caller pins",
   "Check out cicd-suite at that commit",
+  # The current reusable workflow (6a35e51) uses these two step names.
+  "Resolve the suite repository and commit this caller pins",
+  "Check out the selected suite at that commit",
   "Refuse gate scripts from an unverified cicd-suite commit",
   "Install the nightly Creusot 0.14.0 is built against",
   "Cache the Creusot opam switch, provers and cargo-creusot",
@@ -116,6 +119,5 @@ prerequisite-steps = [
 # * Nothing here may be read as a verdict: no class in squabble-core::execution
 #   constructs a CheckRun, drops a required context, or reaches GateState::Green.
 # * Do NOT declare the shared Creusot gate's `Adjudicate` step as a
-#   prerequisite: its one-step job does not expose whether `needs.prove` failed
-#   during installation or during proof. That distinction belongs in the shared
-#   gate, which must report NO PROOF WAS PERFORMED for prerequisite failure.
+#   prerequisite. Its step name alone cannot distinguish failed installation
+#   from failed obligations. The shared gate reads the proof execution receipt.

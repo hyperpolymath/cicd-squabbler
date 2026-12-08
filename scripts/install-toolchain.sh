@@ -115,7 +115,7 @@ if [ "$check_only" = true ]; then
   if [ "$with_creusot" = true ] \
      && { ! have cargo || ! cargo creusot --help >/dev/null 2>&1; }; then
     say ""
-    say "Creusot obligations are STATED, NOT PROVED: run 'squabble' proof work with"
+    say "To check the obligations locally, run"
     say "'cargo creusot' in verification/squabble-creusot after installing."
     status=2
   fi
@@ -177,7 +177,7 @@ if [ -n "$creusot_installed" ] && printf '%s' "$creusot_installed" | grep -qF "$
   say "Creusot already present and matching the pin: $creusot_installed"
   if ! have why3; then
     say "  warning: why3 is not on PATH, so translation may succeed with no prover."
-    say "  The obligations stay STATED, NOT PROVED until a prover answers."
+    say "  A local proof requires a working prover."
   fi
 elif [ -n "$creusot_installed" ]; then
   say ""
@@ -193,16 +193,14 @@ else
     say "Creusot $creusot_version needs opam, Why3 and an SMT solver."
     say "Install opam first (https://opam.ocaml.org/doc/Install.html), or run:"
     say "  opam init --bare -y && opam switch create creusot 5.1.1"
-    say "Then re-run this script. Nothing about the proof claims changes until"
-    say "then: the obligations stay STATED, NOT PROVED."
+    say "Then re-run this script to install the local prover."
     exit 2
   }
   [ -n "$creusot_commit" ] || {
     say ""
     say "No commit is pinned for Creusot $creusot_version, and a tag can be"
     say "re-pointed. Set CREUSOT_COMMIT to the commit v$creusot_version points"
-    say "to, and add it to the pin table in docs/CREUSOT.adoc. Nothing is cloned"
-    say "until then: the obligations stay STATED, NOT PROVED."
+    say "to, and add it to the pin table in docs/CREUSOT.adoc."
     exit 2
   }
   workdir="$(mktemp -d)"
@@ -227,8 +225,7 @@ else
 fi
 
 say ""
-say "ready. Prove the obligations (this is the only step that changes"
-say "'stated' into 'proved', and it has not been run for this repository yet):"
+say "ready. To check the obligations for this checkout, run:"
 say "  cd verification/squabble-creusot && cargo creusot"
 say "Stable-Rust mirror of the same statements (the contracts are a default"
 say "feature, so the stable half is built without it):"

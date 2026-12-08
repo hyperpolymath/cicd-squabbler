@@ -7,9 +7,12 @@
 //! mirrors one function in [`crate::model`] — keep the pair in step; the model
 //! carries the tests that fail when the real implementation drifts.
 //!
-//! **Status: stated, not discharged.** No obligation here has been proved: this
-//! environment has no Rust toolchain at all, and the repository's own Rust CI
-//! does not start (zero-job `startup_failure`). See `../../docs/CREUSOT.adoc`.
+//! **Status: source-bound hosted proof recorded.** Proof job 126852164109
+//! discharged this verification crate at merge revision
+//! f9499a8de0b8c525459a669e2cdbcacf83a49b85. That historical receipt qualifies
+//! that checkout only; later revisions require their own proof evidence.
+//! See docs/CREUSOT.adoc for the recorded source, gate and scope:
+//! <https://github.com/hyperpolymath/cicd-squabbler/actions/runs/41909189438/job/126852164109>.
 
 use creusot_std::prelude::*;
 
@@ -65,4 +68,64 @@ pub fn requires_admission(covered: bool, github_owned: bool) -> bool {
 pub fn after_admission(passed: u32, skipped: u32, total: u32, admitted: bool) -> bool {
     let _ = admitted;
     passed as u64 + skipped as u64 == total as u64
+}
+
+// ---- PR verdict (S4; design 3.6 properties 3 and 5) ---------------------------
+//
+// These state to the prover the per-check facts the derivation in
+// `squabble_core::verdict` conditions on. They are a *model* of that function
+// (see `crate::model`), not a proof of it: the mirror tests in `model.rs` are
+// what tie the model to the real code, and docs/CREUSOT.adoc records what has
+// and has not been discharged.
+
+/// Property 3 (no blame for the base), per check: a failure the base already
+/// carries -- inherited at the base tip, or cured on it -- is never *introduced*
+/// by the PR.
+#[requires(!(tip_pass && tip_fail))]
+#[requires(head_fail && (cured || (tip_fail && inherits)))]
+#[ensures(!result)]
+pub fn no_blame_for_the_base(
+    head_fail: bool,
+    cured: bool,
+    tip_pass: bool,
+    tip_fail: bool,
+    inherits: bool,
+) -> bool {
+    head_fail && !cured && (tip_pass || (tip_fail && !inherits))
+}
+
+/// The same statement from the other side: a check is introduced exactly when
+/// it fails on the head, is not cured, and the base tip either passes or fails
+/// with a signature the head does not inherit.
+#[ensures(result == (head_fail && !cured && (tip_pass || (tip_fail && !inherits))))]
+pub fn introduced(
+    head_fail: bool,
+    cured: bool,
+    tip_pass: bool,
+    tip_fail: bool,
+    inherits: bool,
+) -> bool {
+    head_fail && !cured && (tip_pass || (tip_fail && !inherits))
+}
+
+/// Property 5 (infra is never PR-BROKEN, except the ruled start failure): the
+/// result can only be true for a start failure the PR's own workflow edit caused.
+#[requires(kind <= 4u8)]
+#[ensures(result ==> kind == 0u8)]
+#[ensures(result ==> edits_workflow && starts_on_base)]
+#[ensures(result == (kind == 0u8 && edits_workflow && starts_on_base))]
+pub fn pr_broken_by_infra(kind: u8, edits_workflow: bool, starts_on_base: bool) -> bool {
+    kind == 0u8 && edits_workflow && starts_on_base
+}
+
+/// Billing, runner, rate-limit and timeout failures are never the author's,
+/// whatever the diff touches.
+#[requires(1u8 <= kind && kind <= 4u8)]
+#[ensures(!result)]
+pub fn other_infra_is_never_pr_broken(
+    kind: u8,
+    edits_workflow: bool,
+    starts_on_base: bool,
+) -> bool {
+    kind == 0u8 && edits_workflow && starts_on_base
 }
