@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= Adversarial sweep 2026-12-15 (e0505d0)
+14 open issues, 0 open PRs, 529 Rust tests, 32 workflows, all with permissions blocks, none write-all.
+Gaps: no CI-gate caller, no .proven.toml (this PR), 10 workflows without timeout-minutes, ~50 tag-pinned actions (#127), stale 0-AI-MANIFEST.a2ml, fuzz/benches placeholder.
+False-green risks: #121 auto-merge no required contexts, #58 gates that could not run, #117 introduced vs inherited.
+False-red risks: #148 verdict without proof, #147 fmt inheritance, #100 classic protection verify.
+Permissions: #120 secondary-limit 403 + BOJ_URL host, #118 duplicate verify-satisfied.
+Parent #195, sub-issues #196-#205. No bypass; squabble != bypass.
