@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MPL-2.0
+schema = "proven/manifest/v1"
+repo = "hyperpolymath/cicd-squabbler"
+sweep = 1
+[enforced]
+unit = "529 Rust tests (crates/*/src, tests/)"
+contract = "contracts/squabble + contracts/proven-tests fixtures"
+[planned]
+ci_gate = "no caller yet - #197"
+fuzz = "tests/fuzz README only - #202"
+mutation = "no lane - #202"
+benches = "template only - #202"
+spark = "gnatprove not in CI - #204"
+creusot = "verdict without proof risk - #204/#148"
