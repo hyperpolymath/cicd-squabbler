@@ -26,6 +26,7 @@ pub mod lockfix;
 pub mod moves;
 pub mod outcome;
 pub mod polarity;
+pub mod rogue_banned;
 pub mod rules;
 pub mod startup;
 pub mod verdict;
