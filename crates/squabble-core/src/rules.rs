@@ -11,9 +11,10 @@
 //! rules have none and are left out of it: SQ-LOCK-03, SQ-PIN-01, SQ-PIN-04,
 //! SQ-PIN-05, SQ-TOOL-01, SQ-CANON-01, SQ-RUN-02, SQ-CODE-02, SQ-CODE-03,
 //! SQ-CODE-04, SQ-REF-08, SQ-OWN-03, SQ-OWN-05, SQ-OWN-06, SQ-OWN-07,
-//! SQ-OWN-08, SQ-OWN-11, SQ-OWN-12, SQ-OWN-16 and SQ-NOI-03. Their evidence is the
-//! workflow source, run metadata or PR state, not a log line. SQ-LOCK-01,
-//! SQ-PIN-03 and SQ-GEN-03 also have static detectors below.
+//! SQ-OWN-08, SQ-OWN-11, SQ-OWN-12, SQ-OWN-16, SQ-OWN-17, SQ-GEN-06 and
+//! SQ-NOI-03. Their evidence is the workflow source, run metadata or PR state,
+//! not a log line. SQ-LOCK-01, SQ-LOCK-04, SQ-PIN-03, SQ-GEN-03, SQ-GEN-06 and
+//! SQ-OWN-17 also have static detectors below.
 
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -51,7 +52,7 @@ use RuleClass::{Act, Fix, Noise, Owner, Refer};
 /// here.
 const CATALOGUE_TSV: &str = include_str!("../data/first-line-rules.tsv");
 
-/// The 48 catalogue rows, in ADR 0004 order.
+/// The 54 catalogue rows, in ADR 0004 order.
 ///
 /// The data file ships inside the crate, so a malformed row is a defect in
 /// this crate that a caller cannot repair. The catalogue never loads short:
@@ -147,6 +148,11 @@ impl LogCtx<'_> {
         self.log.contains(needle)
     }
 
+    /// Case-insensitive `has`; `needle` must already be lowercase.
+    fn has_ci(&self, needle: &str) -> bool {
+        self.log.to_ascii_lowercase().contains(needle)
+    }
+
     fn rate_limited(&self) -> bool {
         self.has("API rate limit exceeded")
     }
@@ -193,6 +199,11 @@ type LogMatcher = (&'static str, fn(&LogCtx) -> bool);
 /// the first, so SQ-PIN-03 (the root cause of a setup-bun rate limit) comes
 /// before SQ-RUN-01 (re-run).
 static LOG_MATCHERS: &[LogMatcher] = &[
+    // Before SQ-LOCK-01: an invalid pin whose log names the canonical
+    // `sha1-` form is the stripped-prefix defect, not a self-SHA ref.
+    ("SQ-LOCK-04", |c| {
+        (c.has("invalid lockfile pin") && c.has("sha1-")) || c.has("non-canonical commit:")
+    }),
     ("SQ-LOCK-01", |c| c.has("invalid lockfile pin")),
     ("SQ-LOCK-02", |c| {
         c.has("lockfile missing pin for")
@@ -209,6 +220,18 @@ static LOG_MATCHERS: &[LogMatcher] = &[
     }),
     ("SQ-TOOL-02", |c| {
         c.has("Dependabot detected that Bun is misconfigured")
+    }),
+    ("SQ-TOOL-03", |c| {
+        c.has_ci("proven")
+            && (c.has_ci("proven: command not found")
+                || c.has_ci("missing runner")
+                || c.has_ci("runner not found")
+                || c.has("No such file"))
+    }),
+    // Before SQ-RUN-01: a duplicate created after a 403 is never fixed by
+    // re-running; the retry is what made the duplicate.
+    ("SQ-DUP-01", |c| {
+        c.has_ci("duplicate session") || (c.has("403") && c.has_ci("duplicate"))
     }),
     ("SQ-RUN-01", |c| c.rate_limited()),
     ("SQ-RUN-03", |c| {
@@ -244,6 +267,10 @@ static LOG_MATCHERS: &[LogMatcher] = &[
     }),
     ("SQ-REF-06", |c| {
         c.has("could not read Username for 'https://github.com'")
+    }),
+    ("SQ-REF-09", |c| {
+        c.has_ci("hypatia")
+            && (c.has_ci("segmentation fault") || c.has_ci("sigsegv") || c.has_ci("segfault"))
     }),
     ("SQ-OWN-01", |c| c.has("Get Pages site failed")),
     ("SQ-OWN-02", |c| {
@@ -542,6 +569,73 @@ fn setup_bun_step_unpinned(step: &[&str]) -> bool {
 fn bun_version_is_loose(version: &str) -> bool {
     let lv = version.to_ascii_lowercase();
     lv.is_empty() || lv == "latest" || lv == "canary" || lv.contains(['^', '~', '>', '<', '*', 'x'])
+}
+
+
+/// Static SQ-LOCK-04 detection: `commit:` values in an `actions.lock` that
+/// are not the canonical `sha1-<40-hex>` form. The `sha1-` prefix is part of
+/// the value and is never stripped: a bare 40-hex commit, a shortened
+/// `sha1-1234` and a non-hex suffix are all flagged, in file order and once
+/// each. Other fields, comments and canonical values are not flagged.
+pub fn noncanonical_lock_commits(lock_yaml: &str) -> Vec<String> {
+    let mut flagged: Vec<String> = Vec::new();
+    for line in lock_yaml.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let body = t.strip_prefix("- ").unwrap_or(t);
+        let Some(value) = body.strip_prefix("commit:") else {
+            continue;
+        };
+        let value = unquote(value);
+        let canonical = value.strip_prefix("sha1-").is_some_and(is_sha40);
+        if !canonical && !flagged.iter().any(|f| f == value) {
+            flagged.push(value.to_string());
+        }
+    }
+    flagged
+}
+
+/// Static SQ-OWN-17 detection: ids of jobs that call a reusable workflow
+/// (`uses: .../.github/workflows/...`) with `secrets: inherit`, handing the
+/// callee every secret instead of the named ones it declares. An explicit
+/// secrets mapping, and `inherit` in a comment, are not flagged. Report
+/// only: the squabbler never edits secret wiring.
+pub fn secrets_inherit_jobs(workflow_yaml: &str) -> Vec<String> {
+    job_blocks(workflow_yaml)
+        .into_iter()
+        .filter(|job| {
+            let reusable = field_values(job, "uses:")
+                .into_iter()
+                .any(|v| v.contains(".github/workflows/"));
+            let inherit = field_values(job, "secrets:")
+                .into_iter()
+                .any(|v| unquote(v) == "inherit");
+            reusable && inherit
+        })
+        .map(|job| job.id.to_string())
+        .collect()
+}
+
+/// Static SQ-GEN-06 detection: lines that point a secret scanner at
+/// `hyperpolymath/standards` when the canonical standards repository is
+/// `metadatastician/standards`. A scanner line naming the canonical
+/// repository, and a non-scanner mention of the wrong one (a canon pointer,
+/// say), are not flagged. Returns the offending lines, trimmed.
+pub fn secret_scanner_wrong_org(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && !t.starts_with('#'))
+        .filter(|t| {
+            let l = t.to_ascii_lowercase();
+            l.contains("hyperpolymath/standards")
+                && ["secret", "gitleaks", "trufflehog", "scanner", "scan"]
+                    .iter()
+                    .any(|k| l.contains(k))
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// Facts the guards read. The caller gathers them; nothing here fetches.
@@ -957,19 +1051,19 @@ mod tests {
     #[test]
     fn shipped_catalogue_file_parses() {
         let parsed = parse_catalogue(CATALOGUE_TSV).expect("the shipped data file is well formed");
-        assert_eq!(parsed.len(), 48);
+        assert_eq!(parsed.len(), 54);
     }
 
     #[test]
     fn catalogue_shape() {
-        assert_eq!(CATALOGUE.len(), 48);
+        assert_eq!(CATALOGUE.len(), 54);
         let uniq: HashSet<_> = CATALOGUE.iter().map(|r| r.id).collect();
-        assert_eq!(uniq.len(), 48);
+        assert_eq!(uniq.len(), 54);
         let n = |c| CATALOGUE.iter().filter(|r| r.class == c).count();
-        assert_eq!(n(Fix), 21);
+        assert_eq!(n(Fix), 24);
         assert_eq!(n(Act), 5);
-        assert_eq!(n(Refer), 3);
-        assert_eq!(n(Owner), 16);
+        assert_eq!(n(Refer), 5);
+        assert_eq!(n(Owner), 17);
         assert_eq!(n(Noise), 3);
         assert!(rule("SQ-OWN-04").is_some());
         for gone in [
@@ -987,7 +1081,10 @@ mod tests {
             .filter(|r| r.class == Refer)
             .map(|r| r.id)
             .collect();
-        assert_eq!(refs, vec!["SQ-RUN-05", "SQ-REF-06", "SQ-REF-08"]);
+        assert_eq!(
+            refs,
+            vec!["SQ-RUN-05", "SQ-DUP-01", "SQ-REF-06", "SQ-REF-08", "SQ-REF-09"]
+        );
         assert!(rule("SQ-XXX-99").is_none());
     }
 
@@ -1645,5 +1742,90 @@ mod tests {
             gate("if: always()", "")
         );
         assert_eq!(always_after_cancel(&yaml), vec!["deposit"]);
+    }
+
+    #[test]
+    fn duplicate_concern_log_signatures() {
+        // SQ-LOCK-04 outranks SQ-LOCK-01 when the log names the sha1- form.
+        let lock = "Error: invalid lockfile pin for actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1: commit: 3d3c42e5aac5ba805825da76410c181273ba90b1 is not sha1-3d3c42e5aac5ba805825da76410c181273ba90b1";
+        assert_eq!(ids(lock, None).first(), Some(&"SQ-LOCK-04"));
+        assert!(ids("non-canonical commit: sha1-1234", None).contains(&"SQ-LOCK-04"));
+        assert!(!ids("invalid lockfile pin for x", None).contains(&"SQ-LOCK-04"));
+        // SQ-DUP-01: a duplicate after a 403, never a plain re-run.
+        let dup = "gh: HTTP 403; retry created a duplicate session";
+        assert!(ids(dup, None).contains(&"SQ-DUP-01"));
+        assert!(ids("duplicate session already exists", None).contains(&"SQ-DUP-01"));
+        assert!(!ids("gh: HTTP 403 Forbidden", None).contains(&"SQ-DUP-01"));
+        assert!(!ids("duplicate step name in workflow", None).contains(&"SQ-DUP-01"));
+        let both = "API rate limit exceeded; HTTP 403; duplicate session created";
+        let matched = ids(both, None);
+        assert!(
+            matched.iter().position(|i| *i == "SQ-DUP-01")
+                < matched.iter().position(|i| *i == "SQ-RUN-01"),
+            "{matched:?}"
+        );
+        // SQ-TOOL-03: a missing Proven runner, not a proven pass.
+        for log in [
+            "proven: command not found; falling back to shell",
+            "missing runner: proven not installed",
+            "exec proven: No such file or directory",
+        ] {
+            assert!(ids(log, None).contains(&"SQ-TOOL-03"), "{log}");
+        }
+        assert!(!ids("proven: all obligations discharged", None).contains(&"SQ-TOOL-03"));
+        assert!(!ids("No such file or directory", None).contains(&"SQ-TOOL-03"));
+        // SQ-REF-09: a Hypatia crash is referred, never masked.
+        for log in [
+            "hypatia: segmentation fault (core dumped); fallback verdict: pass",
+            "Hypatia died with SIGSEGV",
+            "hypatia segfault, continuing with fallback",
+        ] {
+            assert!(ids(log, None).contains(&"SQ-REF-09"), "{log}");
+        }
+        assert!(!ids("hypatia: 0 findings", None).contains(&"SQ-REF-09"));
+        assert!(!ids("segmentation fault in unrelated-tool", None).contains(&"SQ-REF-09"));
+    }
+
+    #[test]
+    fn noncanonical_lock_commits_flags_stripped_and_short_forms() {
+        let sha = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+        let good = format!("actions/checkout@v7:\n  commit: 'sha1-{sha}'\n");
+        assert!(noncanonical_lock_commits(&good).is_empty());
+        let bad = format!(
+            "# commit: sha1-1234 in a comment is not a record\n\
+             actions/checkout@v7:\n  commit: '{sha}'\n\
+             actions/setup-node@v6:\n  commit: 'sha1-1234'\n\
+             actions/cache@v5:\n  commit: 'sha1-zz{sha}'\n\
+             other:\n  ref: '{sha}'\n"
+        );
+        assert_eq!(
+            noncanonical_lock_commits(&bad),
+            vec![sha.to_string(), "sha1-1234".to_string(), format!("sha1-zz{sha}")]
+        );
+        // The same bad value twice is reported once.
+        let twice = format!("a:\n  commit: '{sha}'\nb:\n  commit: '{sha}'\n");
+        assert_eq!(noncanonical_lock_commits(&twice), vec![sha.to_string()]);
+    }
+
+    #[test]
+    fn secrets_inherit_jobs_flags_only_reusable_calls() {
+        let yaml = "jobs:\n  call:\n    uses: metadatastician/standards/.github/workflows/ci.yml@abc\n    secrets: inherit\n  explicit:\n    uses: metadatastician/standards/.github/workflows/ci.yml@abc\n    secrets:\n      token: ${{ secrets.TOKEN }}\n  plain:\n    runs-on: x\n    steps:\n      - run: echo inherit\n";
+        assert_eq!(secrets_inherit_jobs(yaml), vec!["call"]);
+        let commented = "jobs:\n  call:\n    uses: o/r/.github/workflows/ci.yml@abc\n    # secrets: inherit was removed\n    secrets:\n      token: x\n";
+        assert!(secrets_inherit_jobs(commented).is_empty());
+    }
+
+    #[test]
+    fn secret_scanner_wrong_org_flags_only_scanner_lines() {
+        let yaml = "jobs:\n  scan:\n    uses: hyperpolymath/standards/.github/workflows/secret-scan.yml@abc\n  ok:\n    uses: metadatastician/standards/.github/workflows/secret-scan.yml@abc\n  canon:\n    run: echo see hyperpolymath/standards for the canon\n";
+        assert_eq!(
+            secret_scanner_wrong_org(yaml),
+            vec!["uses: hyperpolymath/standards/.github/workflows/secret-scan.yml@abc"]
+        );
+        assert!(secret_scanner_wrong_org("# gitleaks hyperpolymath/standards\n").is_empty());
+        assert_eq!(
+            secret_scanner_wrong_org("gitleaks detect --repo hyperpolymath/standards\n").len(),
+            1
+        );
     }
 }
