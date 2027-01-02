@@ -82,6 +82,12 @@ holds, or when its check does not pass on the PR head.
 | Each record's `owner_id` equals `GET /repos/{o}/{r}` `.owner.id`; the next run has jobs; `check-allowed-actions.sh <allowlist at target> .github/workflows` reports 0 gaps.
 | The pinned SHA is not reachable from the callee's default branch, or the callee is outside the estate, or no standards commit with that allowlist pattern is also free of pin-contract violations for the repository.
 
+| SQ-LOCK-04 | FIX
+| `invalid lockfile pin` for `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` (or any action) where a `commit:` value is not the canonical `sha1-<40-hex>` form: the `sha1-` prefix was stripped, shortened or malformed. Stale or missing entries are SQ-LOCK-02; a self-SHA `ref:` is SQ-LOCK-01. Found statically by `noncanonical_lock_commits`.
+| Restore the canonical `sha1-<40-hex>` commit value exactly. The `sha1-` prefix is part of the value: never strip it and never rewrite it to a bare SHA. Relock if entries are also stale or missing.
+| Every `commit:` value matches `sha1-<40-hex>`, the lock-sync gate passes and the job starts.
+| The canonical commit cannot be read from the lock or the workflow pin, or restoring it would change which commit is pinned.
+
 | SQ-PIN-01 | FIX
 | A pinned reusable ends `startup_failure` on every push, while a newer audited SHA of the same reusable runs green elsewhere (gitbot-fleet `mirror.yml` at `75bd5994`).
 | Repin to the newest audited green SHA (move `RepinReusableWorkflow`) and update the closure rows and `pinned-reusable-sources.json` together (`scripts/propagate-sha-bump.sh`).
@@ -124,6 +130,12 @@ holds, or when its check does not pass on the PR head.
 | The next Dependabot run for that directory finishes without a `misconfigured_tooling` error. Not yet run for #330.
 | The directory holds a second lockfile (`bun.lock` plus another), or the repository has no matching Dependabot ecosystem.
 
+| SQ-TOOL-03 | FIX
+| The Proven runner is missing (`proven: command not found`, `missing runner`, or a `No such file` error naming proven) and the step falls back to a plain shell while still claiming a proven result.
+| Install or pin the Proven runner the workflow declares, or fail the step loudly. A shell fallback never reports a proven pass.
+| The Proven runner runs and its own verdict is reported; a missing runner is a loud failure, never a pass.
+| No pinned Proven runner exists for the platform, or the fallback is deliberate and labelled unproven.
+
 | SQ-GEN-01 | FIX
 | estate-rules prints `FAIL: committed REPOSITORY-MAP.adoc is stale` and asks for `just repo-map`.
 | Run `bash scripts/gen-repo-map.sh .` and commit the map.
@@ -153,6 +165,12 @@ holds, or when its check does not pass on the PR head.
 | Scan `base..head` on `pull_request`, and keep the full-history scan on every non-PR trigger it already has (`schedule`, `workflow_dispatch`, push to the default branch). Never remove it. Report a finding that predates the PR to the owner; it is not hidden by the narrower range.
 | `gitleaks` over `base..head` passes on the PR, the full-history scan still runs on each non-PR trigger it had before and at least one remains, and the older finding is reported.
 | The finding is inside `base..head` (a real secret that the PR adds), no full-history scan would remain, or the workflow is vendored or third-party.
+
+| SQ-GEN-06 | FIX
+| A secret scanner (gitleaks, trufflehog or a secret-scan reusable) is pointed at `hyperpolymath/standards` when the canonical standards repository is `metadatastician/standards`, so it scans the wrong organisation or finds nothing. Found statically by `secret_scanner_wrong_org`.
+| Repoint the scanner at `metadatastician/standards` at the same pinned commit; never widen or narrow what it scans to make it pass.
+| The scanner reads `metadatastician/standards` and reports over the same range as before.
+| The scan of `hyperpolymath/standards` is deliberate, or the pinned commit does not exist in `metadatastician/standards`.
 
 | SQ-CANON-01 | FIX
 | An instance's `canon-lockstep` job is an old inline copy and goes red on a canon release although its pin is provenance.
@@ -202,6 +220,12 @@ holds, or when its check does not pass on the PR head.
 | The re-run reads the state, and the gate then passes or fails on its real findings.
 | It fails twice on the same commit with the same unread state (a missing permission, not a budget: report to the owner), or the log has a `DROPPED CLOSURE` line with no could-not-be-read line (a real drop). `DROPPED CLOSURE` lines that follow an unread callee are a consequence of it, not findings.
 
+| SQ-DUP-01 | REFER
+| A create call (session, PR, comment or issue) answers 403 or another ambiguous failure, the caller forgets the attempt, and a retry creates a duplicate session or object because there is no idempotency ledger or dedup check.
+| Refer: record the attempt in an idempotency ledger before the call and reconcile against existing objects by a deterministic key before any retry. A 403 is not proof that nothing was created, so never re-issue blind.
+| A retry after an ambiguous failure finds the first object in the ledger and creates no duplicate.
+| Always: the ledger and dedup key are a design change for Hypatia or the owner, not a first-line edit.
+
 | SQ-CODE-01 | FIX
 | A Rust readiness or integration test cannot find its binary (`failed to run …/target/debug/build/…: No such file`).
 | Use `PathBuf::from(env!("CARGO_BIN_EXE_<bin>"))`.
@@ -231,6 +255,12 @@ holds, or when its check does not pass on the PR head.
 | Suggest keeping the recorded line where it is: put new comments inline or below it. Never re-key the dismissal (it must match the live Scorecard alert's `start_line` on main).
 | The test reports 0 failed.
 | Always when the permission line itself must move or change (re-keying after Scorecard re-scans main is the owner's call).
+
+| SQ-REF-09 | REFER
+| Hypatia segfaults (segmentation fault, SIGSEGV or segfault naming hypatia) and a fallback masks it, reporting green or a clean verdict Hypatia never gave.
+| Refer with the crash line. A fallback may run only loudly, labelled as a fallback with Hypatia's verdict unknown; never let it report Hypatia's pass.
+| A Hypatia crash is a loud failure or a labelled fallback, never a masked green.
+| Always, until the segfault itself is fixed in Hypatia.
 
 | SQ-CODE-04 | FIX
 | An adapter prints a valid findings array but exits other than 0 or 1 and is reported `ran`.
@@ -334,6 +364,12 @@ holds, or when its check does not pass on the PR head.
 | (owner)
 | (owner)
 
+| SQ-OWN-17 | OWNER
+| A job-level reusable workflow call passes `secrets: inherit`, handing the callee every secret instead of the named ones it declares (found statically by `secrets_inherit_jobs`).
+| Report only (security): the owner replaces `inherit` with an explicit secrets mapping naming only what the callee declares. The squabbler never edits secret wiring.
+| (owner)
+| (owner)
+
 | SQ-NOI-01 | NOISE
 | `Fork governance failed (deed=cancelled)` on a head that a newer commit replaced.
 | Label superseded; read the newest head.
@@ -362,6 +398,11 @@ fixed at its root (an exact `bun-version`) before it is re-run. When the step
 is not `setup-bun`, only SQ-RUN-01 matches. Agreed with the rule
 reconciliation thread; Hypatia's `api_rate_limit` is advice that defers to
 SQ-PIN-03, then SQ-RUN-01.
+
+SQ-LOCK-04 comes before SQ-LOCK-01: an invalid pin whose log names the
+canonical `sha1-` form is the stripped-prefix defect, not a self-SHA ref.
+SQ-DUP-01 comes before SQ-RUN-01: a duplicate created after a 403 is never
+fixed by re-running, because the retry is what made the duplicate.
 
 SQ-RUN-06 is last in the table, after every owner-only rule: a re-run never
 outranks an owner condition in the same log. A bad token (SQ-OWN-09) that
@@ -452,8 +493,8 @@ executor's output, with the evidence gathered live by `--gather`, is byte-identi
 
 == Consequences
 
-* 26 rules are first-line (21 `FIX`, 5 `ACT`), 3 are referrals, 16 are
-  owner-only and 3 are noise; 48 in all. Every rule names its check and its
+* 29 rules are first-line (24 `FIX`, 5 `ACT`), 5 are referrals, 17 are
+  owner-only and 3 are noise; 54 in all. Every rule names its check and its
   referral condition.
 * A fix that changes code (`SQ-CODE-nn`) is first-line only when the code-fix
   guard passes on its diff, so a fix that could weaken a check never runs at
